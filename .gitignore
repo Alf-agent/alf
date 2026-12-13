@@ -1,1 +1,10 @@
-venv
+venv/
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.egg-info/
+.agent_history
+.DS_Store
+agent.py.monolith.bak

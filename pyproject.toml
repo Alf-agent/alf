@@ -1,15 +1,42 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "alf-agent"
-version = "0.1.0"
-requires-python = ">=3.9"
-dependencies = ["openai"]
+dynamic = ["version"]
+description = "Alf: a local multi-agent assistant (orchestrator plus coder, tester, reviewer, researcher, writer, designer and downloader) for Ollama and other OpenAI-compatible servers"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["openai>=1.0"]
+keywords = ["agent", "multi-agent", "ollama", "local-llm", "cli", "tool-calling"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+
+[project.optional-dependencies]
+docs = ["python-docx", "openpyxl", "python-pptx", "reportlab", "markdown", "matplotlib"]
+web = ["ddgs", "beautifulsoup4"]
+media = ["pillow"]
+stt = ["faster-whisper"]
+stt-mlx = ["mlx-whisper"]
+all = ["python-docx", "openpyxl", "python-pptx", "reportlab", "markdown", "matplotlib", "ddgs", "beautifulsoup4", "pillow"]
+dev = ["build", "twine"]
 
 [project.scripts]
 alf = "alf.cli:main"
 
 [tool.setuptools]
 packages = ["alf"]
+
+[tool.setuptools.dynamic]
+version = {attr = "alf.__version__"}
