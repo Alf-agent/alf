@@ -39,6 +39,10 @@ Typical requests: "create a Flask API with tests", "research X and write a repor
 
 ## Configuration
 
+## Settings and models
+
+Settings live in `~/.alf/settings.json` (global) and `<workspace>/.alf/settings.json` (this project; overrides global). Order of precedence: built-in defaults and environment variables, then global, then workspace, then a model chosen with `/model` in the session. Models, URLs and tokens are stored there; a token can be literal, `none`, or `env:VARIABLE_NAME`. Use `/model` to list and switch, `/model add` to register a model, and `/settings` to inspect or edit. Keep `.alf/` out of git if a workspace file holds a token.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `AGENT_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible endpoint |

@@ -17,6 +17,7 @@ from .preflight import preflight
 from .reasoning import think_act_reflect
 from .runner import delegate
 from .ui import splash
+from .settings import handle_command as _settings_command, use_model_cli as _settings_use
 from . import deps, fs, web, docs, media, scene, music, agents, memory, reasoning, cognition, runner, preflight, ui  # noqa: F401  (importing registers the tools)
 
 def doctor():
@@ -52,7 +53,9 @@ HELP = """commands:
   /install [name]   install missing dependencies (asks approval for each); no name = everything that was reported missing
   /listen [sec]     speak your task (microphone -> Whisper -> orchestrator), default 8 s
   /speak            toggle reading replies aloud
-  /ws <path>        change workspace        /model <name>   change model
+  /ws <path>        change workspace
+  /model            list models; /model <name> switches (a new model asks for URL and token);  /model add|token|default|remove
+  /settings         show settings; /settings set <key> <value> [--workspace]   (files: ~/.alf/settings.json, <workspace>/.alf/settings.json)
   /yes              toggle auto-approve (shell commands, deletes)
   /reset            clear orchestrator memory      /doctor   check dependencies
   /rtl auto|native|shape|off   Persian/Arabic display mode      /clear   clear screen
@@ -82,6 +85,7 @@ def repl():
             if line in ("/exit", "/quit", "exit"): break
             elif _cog_command(line): pass
             elif _ui_command(line): pass
+            elif _settings_command(line): pass
             elif line == "/help": print(HELP)
             elif line == "/splash": splash()
             elif line == "/doctor": doctor()
@@ -115,8 +119,10 @@ def main():
     ap.add_argument("task", nargs="*", help="one-shot task (omit for interactive mode)")
     ap.add_argument("-w", "--workspace", default=".")
     ap.add_argument("-y", "--yes", action="store_true", help="auto-approve shell commands and deletes")
+    ap.add_argument("-m", "--model", help="model to use (see /model)")
     a = ap.parse_args()
     set_root(Path(a.workspace).expanduser().resolve()); ROOT.mkdir(parents=True, exist_ok=True); CFG["yes"] = a.yes
+    if a.model: _settings_use(a.model)
     if a.task:
         _t = " ".join(a.task); _n = preflight(_t)
         if _n is None: sys.exit("cancelled")

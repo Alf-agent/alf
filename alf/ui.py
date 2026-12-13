@@ -43,6 +43,10 @@ def splash():
             print("".join((c(_lerp(i / max(w - 1, 1))) + ch) if ch != " " else ch for i, ch in enumerate(ln.ljust(w))) + rst)
     ws = str(ROOT).replace(str(Path.home()), "~", 1)
     rows = [("model", CFG["model"]), ("endpoint", CFG["base_url"]), ("workspace", ws)]
+    try:
+        from .settings import summary
+        rows.append(("settings", summary()))
+    except Exception: pass
     if "_mem_read" in globals():
         try: rows.append(("memory", f"{len(_mem_read('semantic'))} facts · {len(_mem_read('episodic'))} episodes · {len(_skills())} skills"
                           + ("" if CFG.get("cognition", True) else "  (think/act/reflect OFF)")))

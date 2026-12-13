@@ -17,7 +17,13 @@ CFG = {
     "image_key": os.getenv("IMAGE_API_KEY", "none"),
 }
 
-client = OpenAI(base_url=CFG["base_url"], api_key="local")
+class _Client:
+    """Proxy so every module keeps using `client` while /model can swap the real connection."""
+    def __init__(self, base_url, api_key): self.configure(base_url, api_key)
+    def configure(self, base_url, api_key):
+        self._c = OpenAI(base_url=base_url, api_key=api_key or "local"); self.base_url, self.api_key = base_url, api_key
+    def __getattr__(self, name): return getattr(self.__dict__["_c"], name)
+client = _Client(CFG["base_url"], "")
 
 ROOT = Path.cwd().resolve()
 
@@ -74,5 +80,8 @@ def set_root(path):
     prefix = __name__.rsplit(".", 1).pop(0) + "."
     for name, mod in list(sys.modules.items()):
         if name.startswith(prefix) and hasattr(mod, "ROOT"): mod.ROOT = ROOT
+    try:
+        from .settings import reload_settings; reload_settings()
+    except ImportError: pass
     return ROOT
 
