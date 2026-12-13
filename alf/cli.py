@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from .agents import AGENTS, ORCH
 from .cognition import _cog_command, ui_answer, ui_banner, ui_error, ui_prompt, ui_warn
-from .core import CFG, ROOT, client
+from .core import set_root, CFG, ROOT, client
 from .deps import DEPS, PENDING, have, install_hint, install_package
 from .fs import _ui_command
 from .media import listen, speak
