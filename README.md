@@ -116,4 +116,4 @@ CI runs the tests on Linux and macOS for Python 3.10 to 3.13. Releases are descr
 
 ## License
 
-No license has been chosen yet. Add a `LICENSE` file and a `license` field in `pyproject.toml` before publishing.
+Copyright (c) 2026 Amirhossein Ashouripourkoupass. All rights reserved. See [LICENSE.md](LICENSE.md).
