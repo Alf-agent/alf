@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -22,6 +22,9 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
+readme = "README.md"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE.md"]
 
 [project.optional-dependencies]
 docs = ["python-docx", "openpyxl", "python-pptx", "reportlab", "markdown", "matplotlib"]
