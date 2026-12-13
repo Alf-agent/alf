@@ -10,3 +10,5 @@ agent.py.monolith.bak
 
 __pycache__/
 *.py[cod]
+
+*.egg-info/
