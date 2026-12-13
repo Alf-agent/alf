@@ -1,5 +1,4 @@
 venv/
-__pycache__/
 *.pyc
 .venv/
 build/
@@ -8,3 +7,6 @@ dist/
 .agent_history
 .DS_Store
 agent.py.monolith.bak
+
+__pycache__/
+*.py[cod]
