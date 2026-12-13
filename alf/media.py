@@ -1,0 +1,300 @@
+"""Images, speech, video and GIF tools."""
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from .core import CFG, ROOT, as_list, safe, tool
+from .deps import MissingDependency, need, stt_key
+from .fs import write_file
+
+# ---------------------------------------------------------------- media
+def post_json(url, payload, headers=None, timeout=600):
+    req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:500]}") from None
+
+    
+
+@tool("Generate an image from a text prompt using the configured image backend and save it as PNG.",
+      prompt=("string", "Detailed English image prompt"), path=("string", "Output .png path"),
+      width=("integer", "default 768", False), height=("integer", "default 768", False))
+def generate_image(prompt, path, width=768, height=768):
+    f = safe(path); f.parent.mkdir(parents=True, exist_ok=True); w, h = int(width), int(height)
+    try:
+        if CFG["image_backend"] == "openai":
+            r = post_json(CFG["image_url"].rstrip("/") + "/images/generations",
+                          {"model": CFG["image_model"], "prompt": prompt, "size": f"{w}x{h}", "response_format": "b64_json"},
+                          {"Authorization": f"Bearer {CFG['image_key']}"})
+            b64 = r["data"][0]["b64_json"]
+        else:
+            # r = post_json(CFG["image_url"].rstrip("/") + "/sdapi/v1/txt2img", {"prompt": prompt, "width": w, "height": h, "steps": 25})
+            # b64 = r["images"][0]
+            base = CFG["image_url"].rstrip("/")
+            payload = {"prompt": prompt, "negative_prompt": "", "width": w, "height": h, "steps": 20, "cfg_scale": 7.5, "seed": -1}
+            try:
+                with urllib.request.urlopen(base + "/sdapi/v1/options", timeout=10) as o:
+                    model = CFG["image_model"] or json.loads(o.read()).get("model")
+            except Exception:
+                model = CFG["image_model"]
+            if model: payload["model"] = model
+            r = post_json(base + "/sdapi/v1/txt2img", payload)
+            b64 = r["images"][0]
+        f.write_bytes(base64.b64decode(b64))
+    except Exception as e:
+        return f"ERROR: image backend '{CFG['image_backend']}' at {CFG['image_url']} failed: {e}"
+    return f"created image {path}"
+
+
+def synth(text, f, voice=""):
+    f.parent.mkdir(parents=True, exist_ok=True)
+    if shutil.which("say"):
+        raw = f.with_suffix(".aiff")
+        subprocess.run(["say", *(["-v", voice] if voice else []), "-o", str(raw), text], check=True)
+    elif shutil.which("piper") and os.getenv("PIPER_MODEL"):
+        raw = f.with_suffix(".wav")
+        subprocess.run(["piper", "--model", os.getenv("PIPER_MODEL"), "--output_file", str(raw)], input=text, text=True, check=True)
+    else:
+        raise RuntimeError("no TTS engine: macOS 'say' or 'piper' (pip install piper-tts, set PIPER_MODEL) required")
+    if raw != f:
+        if not shutil.which("ffmpeg"): return raw
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), str(f)], check=True); raw.unlink()
+    return f
+
+
+@tool("Convert text to speech and save an audio file (.aiff/.wav, or .m4a/.mp3 with ffmpeg). Voice names: run `say -v '?'` on macOS.",
+      text=("string", "Text to speak"), path=("string", "Output audio path"), voice=("string", "Voice name, e.g. Samantha", False))
+def text_to_speech(text, path, voice=""):
+    try: out = synth(text, safe(path), voice)
+    except Exception as e: return f"ERROR: {e}"
+    return f"created audio {out.relative_to(ROOT)}"
+
+
+def transcribe_file(p, language=""):
+    try:
+        import mlx_whisper
+        need("ffmpeg")
+        kw = {"path_or_hf_repo": os.getenv("STT_MODEL", "mlx-community/whisper-large-v3-turbo")}
+        if language: kw["language"] = language
+        return mlx_whisper.transcribe(str(p), **kw)["text"].strip()
+    except ImportError: pass
+    try:
+        from faster_whisper import WhisperModel
+        segs, _ = WhisperModel(os.getenv("STT_MODEL", "small"), compute_type="int8").transcribe(str(p), language=language or None)
+        return " ".join(s.text.strip() for s in segs)
+    except ImportError:
+        raise MissingDependency(stt_key())
+
+
+@tool("Transcribe speech from an audio or video file to text (local Whisper). Optionally saves the transcript to a .txt file.",
+      audio=("string", "Audio/video file path"), language=("string", "Language code such as en or fa (optional, auto-detect if empty)", False),
+      save_to=("string", "Transcript output path, e.g. docs/transcript.txt (optional)", False))
+def speech_to_text(audio, language="", save_to=""):
+    try: text = transcribe_file(safe(audio), language)
+    except Exception as e: return f"ERROR: {e}"
+    if save_to: write_file(save_to, text)
+    return (f"transcript saved to {save_to}\n" if save_to else "") + text[:4000]
+
+
+def listen(seconds=8):
+    out = Path(tempfile.gettempdir()) / "agent_listen.wav"
+    need("ffmpeg")
+    src_args = ["-f", "avfoundation", "-i", os.getenv("MIC_DEVICE", ":0")] if sys.platform == "darwin" else ["-f", "pulse", "-i", "default"]
+    print(f"🎙️  recording {seconds}s... speak now")
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *src_args, "-t", str(seconds), "-ar", "16000", "-ac", "1", str(out)], capture_output=True, text=True)
+    if r.returncode != 0: raise RuntimeError("recording failed (allow microphone access for your terminal; list devices: ffmpeg -f avfoundation -list_devices true -i ''): " + r.stderr[-300:])
+    return transcribe_file(out, os.getenv("STT_LANG", ""))
+
+
+def speak(text):
+    if shutil.which("say"): subprocess.Popen(["say", text[:800]])
+
+
+@tool("Build an MP4 slideshow video from images, optionally with an audio track. Requires ffmpeg.",
+      images=("array", "Image paths in order"), path=("string", "Output .mp4 path"),
+      seconds_per_image=("integer", "default 4", False), audio=("string", "Optional audio file path", False))
+def make_video(images, path, seconds_per_image=4, audio=""):
+    need("ffmpeg")
+    imgs = [safe(p) for p in as_list(images)]
+    if not imgs: return "ERROR: no images"
+    out = safe(path); out.parent.mkdir(parents=True, exist_ok=True)
+    lst = out.with_suffix(".txt")
+    lines = []
+    for p in imgs: lines += [f"file '{str(p).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'", f"duration {int(seconds_per_image)}"]
+    lines.append(lines[-2]); lst.write_text("\n".join(lines))
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst)]
+    if audio: cmd += ["-i", str(safe(audio))]
+    cmd += ["-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+            "-r", "30", "-c:v", "libx264"] + (["-c:a", "aac", "-shortest"] if audio else []) + [str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True); lst.unlink(missing_ok=True)
+    return f"created video {path}" if r.returncode == 0 else f"ERROR: ffmpeg: {r.stderr[-800:]}"
+
+
+def _audio_secs(p):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True)
+    return float(r.stdout.strip())
+
+
+_MOTION = [  # (zoom expr, x expr, y expr) -- Ken Burns style camera moves, cycled per scene
+    ("min(zoom+{s},1.3)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),                       # slow zoom in
+    ("if(eq(on,0),1.3,max(zoom-{s},1.0))", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),      # slow zoom out
+    ("1.25", "(iw-iw/zoom)*on/{n}", "ih/2-(ih/zoom/2)"),                                 # pan left to right
+    ("1.25", "(iw-iw/zoom)*(1-on/{n})", "ih/2-(ih/zoom/2)"),                             # pan right to left
+]
+
+
+@tool("Build a narrated MP4 with real camera motion (zoom/pan): image i is shown for exactly the duration of audio i, then all parts are joined in order. Requires ffmpeg.",
+      images=("array", "Image paths in order"), audios=("array", "Audio paths, same count and order as images"),
+      path=("string", "Output .mp4 path"))
+def make_narrated_video(images, audios, path):
+    need("ffmpeg")
+    if not shutil.which("ffprobe"): return "ERROR: ffprobe not found (it ships with ffmpeg). Ask the user to run: brew reinstall ffmpeg"
+    imgs, auds = [safe(p) for p in as_list(images)], [safe(p) for p in as_list(audios)]
+    if not imgs or len(imgs) != len(auds):
+        return f"ERROR: need the same number of images and audios (got {len(imgs)} images, {len(auds)} audios)"
+    for p in imgs + auds:
+        if not p.is_file(): return f"ERROR: file not found: {p.relative_to(ROOT)}"
+    out = safe(path); out.parent.mkdir(parents=True, exist_ok=True)
+    fps, W, H = 30, 1280, 720
+    with tempfile.TemporaryDirectory() as td:
+        parts = []
+        for i, (im, au) in enumerate(zip(imgs, auds)):
+            try: n = max(int(_audio_secs(au) * fps) + 1, 2)
+            except Exception as e: return f"ERROR: cannot read duration of {au.name}: {e}"
+            z, x, y = _MOTION[i % len(_MOTION)]
+            z, x, y = (e.format(s=round(0.3 / n, 6), n=n) for e in (z, x, y))
+            vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=decrease,pad={W * 2}:{H * 2}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+                  f"zoompan=z='{z}':x='{x}':y='{y}':d={n}:s={W}x{H}:fps={fps},format=yuv420p")
+            part = Path(td) / f"part{i}.mp4"
+            r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(im), "-i", str(au), "-vf", vf,
+                                "-c:v", "libx264", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", str(part)],
+                               capture_output=True, text=True)
+            if r.returncode != 0: return f"ERROR: ffmpeg failed on part {i + 1}: {r.stderr[-600:]}"
+            parts.append(part)
+        lst = Path(td) / "list.txt"; lst.write_text("\n".join(f"file '{p}'" for p in parts))
+        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)],
+                           capture_output=True, text=True)
+    return f"created video {path} (zoom/pan motion, {len(parts)} scenes)" if r.returncode == 0 else f"ERROR: ffmpeg concat: {r.stderr[-600:]}"
+
+
+def _num(v, default):
+    try: return float(v)
+    except Exception: return default
+
+
+def _flag(v, default):
+    if v is None or str(v).strip() == "": return default
+    return str(v).strip().lower() in ("1", "true", "yes", "y", "on")
+
+
+# motion presets: positions are fractions of the canvas (0..1); hop = jump height (fraction of canvas height),
+# cycles = hops/steps per loop, drift = smooth vertical float amplitude, sway = tilt in degrees, pulse = scale pulse
+_GIF_MOTIONS = {
+    "walk":   dict(start=(0.12, 0.74), end=(0.88, 0.74), hop=0.03, cycles=6, sway=4),
+    "run":    dict(start=(0.10, 0.74), end=(0.90, 0.74), hop=0.06, cycles=8, sway=7),
+    "fly":    dict(start=(0.10, 0.30), end=(0.90, 0.30), drift=0.04, cycles=1, sway=6),
+    "bounce": dict(start=(0.50, 0.74), end=(0.50, 0.74), hop=0.22, cycles=2),
+    "float":  dict(start=(0.50, 0.55), end=(0.50, 0.55), drift=0.04, cycles=1, sway=3),
+    "pulse":  dict(start=(0.50, 0.60), end=(0.50, 0.60), pulse=0.15),
+    "orbit":  dict(start=(0.50, 0.55), end=(0.50, 0.55), orbit=0.28, sway=0),
+    "wave":   dict(start=(0.50, 0.70), end=(0.50, 0.70), sway=14, cycles=2),
+}
+
+
+def _cut_background(img, tol=48):
+    """Make a solid-colour background transparent (flood fill from the 4 corners). Returns RGBA."""
+    from PIL import Image, ImageDraw, ImageFilter
+    img = img.convert("RGBA")
+    if img.getchannel("A").getextrema()[0] < 250: return img
+    work = img.copy(); w, h = work.size
+    for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        ImageDraw.floodfill(work, xy, (0, 0, 0, 0), thresh=tol)
+    alpha = work.getchannel("A").filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.6))
+    img.putalpha(alpha)
+    return img
+
+
+@tool("Create an animated GIF from LAYERS like Photoshop: background layer at the bottom, an animated character layer above it, and an optional foreground layer on top. "
+      "Motions: walk, run, fly, bounce, float, pulse, orbit, wave. The character image should be full-body on a plain solid-colour background (or a transparent PNG).",
+      background=("string", "Background image path (bottom layer)"),
+      character=("string", "Character image path (full body, plain solid background or transparent PNG)"),
+      path=("string", "Output .gif path"),
+      motion=("string", "walk | run | fly | bounce | float | pulse | orbit | wave (default walk)", "opt"),
+      foreground=("string", "Optional transparent PNG drawn above the character (e.g. grass, frame)", "opt"),
+      start_x=("string", "Start x as fraction 0-1 (optional)", "opt"), start_y=("string", "Start y as fraction 0-1 (optional)", "opt"),
+      end_x=("string", "End x as fraction 0-1 (optional)", "opt"), end_y=("string", "End y as fraction 0-1 (optional)", "opt"),
+      character_height=("string", "Character height as fraction of canvas height, default 0.35", "opt"),
+      frames=("string", "Number of frames, default 24", "opt"), fps=("string", "Frames per second, default 12", "opt"),
+      width=("string", "Output width in px, default 640", "opt"),
+      remove_bg=("string", "true/false: cut out the character's solid background (default true)", "opt"),
+      pingpong=("string", "true/false: go there and back, flipping the character (default false)", "opt"),
+      shadow=("string", "true/false: soft ground shadow (default true)", "opt"))
+def make_layered_gif(background, character, path, motion="walk", foreground="", start_x="", start_y="", end_x="", end_y="",
+                     character_height="0.35", frames="24", fps="12", width="640", remove_bg="true", pingpong="false", shadow="true", **_ignored):
+    need("PIL")
+    import math
+    from PIL import Image, ImageDraw, ImageFilter
+    motion = (motion or "walk").strip().lower()
+    if motion not in _GIF_MOTIONS: return f"ERROR: unknown motion '{motion}'. Use one of: " + ", ".join(_GIF_MOTIONS)
+    m = _GIF_MOTIONS[motion]
+    for p in (background, character) + ((foreground,) if foreground else ()):
+        if not safe(p).is_file(): return f"ERROR: file not found: {p}"
+    out = safe(path); out.parent.mkdir(parents=True, exist_ok=True)
+    nf = int(min(max(_num(frames, 24), 4), 120)); rate = min(max(_num(fps, 12), 1), 30)
+    W = int(min(max(_num(width, 640), 160), 1280))
+    bg = Image.open(safe(background)).convert("RGBA")
+    H = max(int(bg.height * W / bg.width), 1); bg = bg.resize((W, H), Image.LANCZOS)
+    ch = Image.open(safe(character)).convert("RGBA")
+    if _flag(remove_bg, True): ch = _cut_background(ch)
+    box = ch.getchannel("A").getbbox()
+    if not box: return "ERROR: the character image is completely transparent after background removal; try remove_bg=false or a plain-background image"
+    ch = ch.crop(box)
+    th = max(int(H * min(max(_num(character_height, 0.35), 0.05), 0.95)), 8)
+    ch = ch.resize((max(int(ch.width * th / ch.height), 1), th), Image.LANCZOS)
+    fg = Image.open(safe(foreground)).convert("RGBA").resize((W, H), Image.LANCZOS) if foreground else None
+    sx = _num(start_x, m["start"][0]); sy = _num(start_y, m["start"][1])
+    ex = _num(end_x, m["end"][0] if start_x == "" else sx); ey = _num(end_y, m["end"][1] if start_y == "" else sy)
+    pp, shd = _flag(pingpong, False), _flag(shadow, True)
+    travel = abs(ex - sx) + abs(ey - sy) > 0.01
+    cycles = m.get("cycles", 1)
+    frames_out = []
+    for k in range(nf):
+        t = k / nf
+        u = (1 - abs(2 * t - 1)) if (pp and travel) else t
+        cx, cy = sx + (ex - sx) * u, sy + (ey - sy) * u
+        if "orbit" in m:
+            a = 2 * math.pi * t; cx, cy = sx + m["orbit"] * math.cos(a) * H / W, sy + m["orbit"] * 0.6 * math.sin(a)
+        hop = m.get("hop", 0) * abs(math.sin(math.pi * cycles * t))
+        drift = m.get("drift", 0) * math.sin(2 * math.pi * t)
+        tilt = m.get("sway", 0) * math.sin(2 * math.pi * cycles * t)
+        sc = 1 + m.get("pulse", 0) * math.sin(2 * math.pi * t)
+        sprite = ch.resize((max(int(ch.width * sc), 1), max(int(ch.height * sc), 1)), Image.LANCZOS) if sc != 1 else ch
+        flipped = (ex < sx) != (pp and travel and t > 0.5)
+        if flipped: sprite = sprite.transpose(Image.FLIP_LEFT_RIGHT)
+        if tilt: sprite = sprite.rotate(tilt, resample=Image.BICUBIC, expand=True)
+        px = int(cx * W - sprite.width / 2)
+        ground = int(cy * H + th / 2)
+        py = int(ground - sprite.height - hop * H + drift * H)
+        frame = bg.copy()
+        if shd:
+            sw = max(int(ch.width * (0.9 - 0.4 * (hop / max(m.get("hop", 1e-6), 1e-6) if m.get("hop") else 0))), 4)
+            sh = max(int(th * 0.12), 3)
+            layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(layer).ellipse([int(cx * W - sw / 2), ground - sh // 2, int(cx * W + sw / 2), ground + sh // 2], fill=(0, 0, 0, 70))
+            frame = Image.alpha_composite(frame, layer.filter(ImageFilter.GaussianBlur(2)))
+        frame.alpha_composite(sprite, (max(px, 0), max(py, 0)), (max(-px, 0), max(-py, 0))) if (px < W and py < H and px + sprite.width > 0 and py + sprite.height > 0) else None
+        if fg: frame = Image.alpha_composite(frame, fg)
+        frames_out.append(frame.convert("RGB"))
+    strip = Image.new("RGB", (W, H * min(4, nf)))
+    for i, idx in enumerate(range(0, nf, max(nf // min(4, nf), 1))[:4]): strip.paste(frames_out[idx], (0, i * H))
+    pal = strip.quantize(256, method=Image.MEDIANCUT, dither=Image.NONE)
+    q = [f.quantize(palette=pal, dither=Image.NONE) for f in frames_out]
+    q[0].save(out, save_all=True, append_images=q[1:], duration=int(1000 / rate), loop=0, disposal=2)
+    return f"created GIF {path}: {nf} frames @ {rate:g} fps, {W}x{H}, motion={motion}, {out.stat().st_size // 1024} KB"

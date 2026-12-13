@@ -1,0 +1,261 @@
+"""/memory, /skill and /cog commands and agent wiring."""
+import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+from .agents import AGENTS, ORCH
+from .core import CFG, ROOT
+
+# ---- user commands: /cog /skills /skill /memory
+def _cog_command(line):
+    from .memory import MEM_DIR, WM, _ask_yes, _mem_read, _mem_write, _sem_add, _skill_save, _skills, _slug, forget, list_skills
+    if not line.startswith(("/cog", "/skill", "/memory")): return False
+    cmd, *rest = line.split(None, 1); arg = " ".join(rest).strip()
+    if cmd == "/cog":
+        CFG["cognition"] = (arg != "off") if arg in ("on", "off") else not CFG["cognition"]; print("think/act/reflect + memory:", "ON" if CFG["cognition"] else "OFF")
+    elif cmd == "/skills": print(list_skills())
+    elif cmd == "/skill":
+        sub, _, tail = arg.partition(" "); tail = tail.strip()
+        if sub == "new":
+            name = tail or input("skill name: ").strip()
+            desc = input("when should it be used (one line): ").strip(); trig = input("trigger words, comma separated (optional): ").strip()
+            print("instructions (Markdown). Finish with a line containing only a dot:"); ins = []
+            while True:
+                ln = input("  ")
+                if ln.strip() == ".": break
+                ins.append(ln)
+            print(_skill_save(name, desc, "\n".join(ins), trig, "user"))
+        elif sub == "add":
+            bits = [b.strip() for b in tail.split("|")]
+            print(_skill_save(*bits[:3], by="user") if len(bits) >= 3 else "usage: /skill add <name> | <when to use> | <instructions>")
+        elif sub == "show": v = _skills().get(_slug(tail)); print(f"{v['path']}\n\n{v['body']}" if v else "no such skill")
+        elif sub == "delete":
+            v = _skills().get(_slug(tail))
+            if not v: print("no such skill")
+            elif MEM_DIR not in v["path"].parents: print("this skill lives in the workspace; delete it by hand: " + str(v["path"].parent))
+            elif _ask_yes(f"delete skill {v['name']}?"): shutil.rmtree(v["path"].parent); print("deleted")
+        elif sub in ("on", "off"):
+            v = _skills().get(_slug(tail))
+            if not v: print("no such skill")
+            else:
+                txt = re.sub(r"^enabled:.*\n", "", v["path"].read_text(encoding="utf-8"), flags=re.M)
+                v["path"].write_text(txt.replace("\n---\n", f"\nenabled: {'true' if sub == 'on' else 'false'}\n---\n", 1), encoding="utf-8"); print(f"skill {v['name']}: {sub}")
+        else: print(list_skills() + "\n\n/skill new <name> | add <name> | <when> | <how> | show <name> | delete <name> | on <name> | off <name>\nskills are folders with a SKILL.md in " + str(MEM_DIR / "skills") + " (or <workspace>/.agent/skills)")
+    else:
+        sub, _, tail = arg.partition(" "); tail = tail.strip()
+        if sub == "add": print(_sem_add(tail, "user", "user"))
+        elif sub == "forget": print(forget(tail))
+        elif sub == "clear":
+            if tail in ("semantic", "episodic", "all") and _ask_yes(f"erase {tail} memory?"):
+                for k in (("semantic", "episodic") if tail == "all" else (tail,)): _mem_write(k, [])
+                print("cleared")
+            elif tail == "working": WM.clear(); print("working memory cleared")
+            else: print("usage: /memory clear semantic|episodic|working|all")
+        else:
+            sem, epi = _mem_read("semantic"), _mem_read("episodic")
+            print(f"think/act/reflect: {'ON' if CFG['cognition'] else 'OFF'} | memory dir: {MEM_DIR}")
+            print(f"working: {WM.get('goal', '-')[:80]} | tools used: {len(WM.get('tools', []))} | errors: {len(WM.get('errors', []))}")
+            print(f"semantic: {len(sem)} facts | episodic: {len(epi)} episodes | skills: {len(_skills())}")
+            for x in sem[-5:]: print(f"  fact {x['id']}: {x['text'][:100]}")
+            for x in epi[-5:]: print(f"  episode {x['id']} {x['ts']}: {x['request'][:70]} -> {x.get('verdict', '?')}")
+            print("/memory add <fact> | forget <id> | clear semantic|episodic|working|all     /skills   /cog on|off")
+    return True
+
+
+_MEM_NOTE = (" Memory: your task may include a 'MEMORY CONTEXT' and a 'PLAN' section; use them. Use recall to look up earlier work or preferences, "
+             "and use_skill to load a saved skill before doing a task it covers.")
+
+for _a in AGENTS.values(): _a.tools = list(_a.tools) + ["recall", "use_skill", "list_skills"]; _a.system += _MEM_NOTE
+
+ORCH.tools = list(ORCH.tools) + ["recall", "use_skill", "list_skills", "remember", "forget", "create_skill"]
+
+ORCH.system += (_MEM_NOTE + " For EVERY request: think first (goal, steps), act with tools, then check the result against the request. Save stable user facts or preferences with remember (never secrets). "
+                "When you have worked out a multi-step procedure that is likely to recur, call create_skill (the user approves it).")
+
+try:
+    from rich.console import Console
+    from rich.markdown import Markdown
+    from rich.padding import Padding
+    from rich.panel import Panel
+    from rich.rule import Rule
+    from rich.table import Table
+    from rich.text import Text
+    from rich.cells import cell_len as _cl
+    UI, _RICH = Console(highlight=False), True
+except ImportError: UI, _RICH, _cl = None, False, len
+
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display as _bidi_display
+    _BIDI = True
+except ImportError: _BIDI = False
+
+try:
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.history import FileHistory
+    from prompt_toolkit.key_binding import KeyBindings
+    _PT = True
+except ImportError: _PT = False
+
+CFG.setdefault("rtl", "auto")
+
+UIS = {"t0": time.time(), "tools": 0, "session": None}
+
+_RTL_RE = re.compile("[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]")
+
+_BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
+
+_HEAD = re.compile(r"^\s*#{1,6}\s+(.*)$")
+
+
+def _has_rtl(t): return bool(_RTL_RE.search(str(t)))
+
+def _w(): return UI.size.width if _RICH else shutil.get_terminal_size().columns
+
+def _rtl_mode():
+    m = CFG.get("rtl", "auto")
+    if m == "shape" and not _BIDI: return "off"
+    if m != "auto": return m
+    if os.getenv("TERM_PROGRAM") == "iTerm.app":
+        ver = tuple(int(x) for x in re.findall(r"\d+", os.getenv("TERM_PROGRAM_VERSION", "0")))
+        if ver >= (3, 6): return "native"
+    return "shape" if _BIDI else "off"
+
+def _vis(t):
+    t = str(t)
+    return _bidi_display(arabic_reshaper.reshape(t), base_dir="R") if _rtl_mode() == "shape" and _has_rtl(t) else t
+
+def _emit(*parts):
+    if _RICH: UI.print(Text.assemble(*parts))
+    else: print("".join(p for p, _ in parts))
+
+def _rtl_wrap(text, width):
+    lines, cur = [], ""
+    for w in text.split():
+        if cur and _cl(cur) + 1 + _cl(w) > width: lines.append(cur); cur = w
+        else: cur = (cur + " " + w) if cur else w
+    return lines + [cur] if cur else lines or [""]
+
+def _say(text, style="", indent=2, first=""):
+    """print text; Persian/Arabic lines are wrapped, bidi-ordered and right-aligned for terminals without bidi support"""
+    mode, W = _rtl_mode(), _w()
+    for k, ln in enumerate(str(text).splitlines() or [""]):
+        if mode != "off" and _has_rtl(ln):
+            body = (first.strip() + " " if first and k == 0 else "") + ln.strip()
+            for l2 in _rtl_wrap(body, max(W - indent - 4, 20)):
+                if mode == "shape": v = _vis(l2); _emit((" " * max(W - 2 - _cl(v), 0) + v, style))
+                else: _emit(("\u200f" + l2, style))
+        else: _emit((" " * indent + (first if k == 0 else " " * _cl(first)) + ln, style))
+
+
+def _markdown(text, bullet="●"):
+    mode, buf, fence, state = _rtl_mode(), [], False, {"first": bool(bullet)}
+    def flush():
+        if any(x.strip() for x in buf):
+            md = "\n".join(buf)
+            if not _RICH: print("\n".join("  " + x for x in buf))
+            elif state["first"]:
+                g = Table.grid(padding=(0, 1)); g.add_column(width=1, no_wrap=True); g.add_column(ratio=1); g.add_row(Text(bullet, style="bold white"), Markdown(md)); UI.print(g)
+            else: UI.print(Padding(Markdown(md), (0, 0, 0, 2)))
+            state["first"] = False
+        buf.clear()
+    for ln in str(text).splitlines():
+        if ln.strip().startswith("```"): fence = not fence; buf.append(ln); continue
+        if not fence and mode != "off" and _has_rtl(ln) and not ln.lstrip().startswith("|"):
+            flush(); m, h = _BULLET.match(ln), _HEAD.match(ln)
+            body = re.sub(r"(\*\*|__|`)", "", m.group(1) if m else h.group(1) if h else ln)
+            _say(body, "bold" if h else "", 2, bullet if state["first"] else ("•" if m else "")); state["first"] = False
+        else: buf.append(ln)
+    flush()
+
+
+def ui_banner():
+    cwd = str(ROOT).replace(str(Path.home()), "~")
+    if _RICH:
+        UI.print(Panel(Text.assemble(("✻ ", "bold orange3"), ("Local Agent\n", "bold"), (f"  {CFG['model']} · {CFG['base_url']}\n", "grey62"), (f"  cwd: {cwd}", "grey62")), border_style="orange3", expand=False, padding=(0, 2)))
+        UI.print(Text(f"  /help for commands · esc then enter = new line · ctrl-c interrupts · RTL mode: {_rtl_mode()} (/rtl)\n", style="grey50"))
+    else: print(f"Local Agent | {CFG['model']} | {cwd}\n")
+
+def ui_input(prompt):
+    if _PT and sys.stdin.isatty(): return PromptSession().prompt(prompt)
+    return input(prompt)
+
+def ui_prompt():
+    if _RICH: UI.print(Rule(style="grey35"))
+    if _PT and sys.stdin.isatty():
+        if UIS["session"] is None:
+            kb = KeyBindings()
+            @kb.add("escape", "enter")
+            def _newline(event): event.current_buffer.insert_text("\n")
+            UIS["session"] = PromptSession(history=FileHistory(str(Path.home() / ".agent_history_pt")), key_bindings=kb, multiline=False)
+        line = UIS["session"].prompt([("bold fg:ansicyan", "❯ ")], bottom_toolbar=lambda: f" {ROOT.name} · {CFG['model']} · rtl:{_rtl_mode()} · /help ")
+    else: line = input("❯ ")
+    UIS.update(t0=time.time(), tools=0)
+    if _rtl_mode() == "shape" and _has_rtl(line): _say(line.strip(), "grey50", 2, "▸ ")
+    return line
+
+
+_HIDE = ("content", "slides", "rows", "layers", "characters", "spec", "summary", "files")
+
+def _argv(v):
+    t = str(v).replace("\n", " ")
+    return t[:48] + "…" if len(t) > 50 else t
+
+def ui_tool(indent, agent, name, args):
+    UIS["tools"] += 1
+    a = ", ".join(f"{k}=…" if k in _HIDE else f'{k}="{_vis(_argv(v))}"' for k, v in args.items())
+    who = "" if agent.name == "orchestrator" else agent.name + " › "
+    _emit((indent, ""), ("● ", "bold cyan"), (who, "magenta"), (name, "bold"), (f"({a})", "grey62"))
+
+def ui_result(indent, name, result):
+    r = str(result).strip(); lines = r.splitlines() or [""]; first = next(iter(lines))
+    bad = r.startswith(("ERROR", "MISSING_DEPENDENCY", "FAILED", "BLOCKED", "DECLINED"))
+    if name == "finish" and not bad: return
+    if bad: shown = [first[:200]]
+    elif name == "read_file": shown = [f"Read {len(lines)} lines"]
+    elif name == "list_dir": shown = [f"Listed {len(lines)} entries"]
+    elif name == "run_command": shown = [x[:120] for x in lines if x.strip() and not x.startswith(("stdout:", "stderr:"))][:4] or ["(no output)"]
+    else: shown = [first[:120]]
+    more = len(lines) - len(shown) if not bad and name not in ("read_file", "list_dir", "run_command") else 0
+    for k, ln in enumerate(shown):
+        _emit((indent + "  " + ("⎿  " if k == 0 else "   "), "grey50"), (("✗ " if bad and k == 0 else "") + _vis(ln) + (f"  (+{more} lines)" if more > 0 and k == len(shown) - 1 else ""), "red" if bad else "grey62"))
+
+def ui_sub_start(name, task): _emit(("    ⎿  ", "grey50"), (f"{name} working: ", "magenta"), (_vis(str(task)[:90]).replace("\n", " "), "grey62"))
+
+def ui_sub_done(name): pass
+
+def ui_warn(t): _emit(("  ⚠ ", "yellow"), (_vis(t), "yellow"))
+
+def ui_error(e): _emit(("✗ ", "bold red"), (_vis(str(e)), "red"))
+
+def ui_thought(indent, agent, t): _say(t[:220], "italic grey62", len(indent), "✻ ")
+
+def ui_think(plan):
+    _emit(("✻ ", "bold orange3"), ("Plan: ", "bold"), (_vis(plan["goal"]), "grey70"))
+    for st in plan["steps"]: _say(st, "grey62", 2, "☐ ")
+    if plan["risks"]: _say(plan["risks"], "yellow", 2, "⚠ ")
+
+def ui_reflect(r):
+    col = {"ok": "green", "retry": "yellow", "blocked": "red"}.get(r["verdict"], "grey62")
+    _emit(("  ↺ ", col), (f"Self-check: {r['verdict']}", col), (_vis(" - " + r["reason"]) if r["reason"] else "", "grey62"))
+
+def ui_answer(reply):
+    r = str(reply).strip(); ok, blocked = r.startswith("✅"), r.startswith("⛔")
+    body = r[1:].strip() if ok or blocked else r
+    files, m = [], re.search(r"\n?Files: (.*)$", body, re.S)
+    if ok and m: files = [f.strip() for f in m.group(1).split(",") if f.strip()]; body = body[:m.start()].strip()
+    _emit(("", ""))
+    if ok or blocked:
+        col = "green" if ok else "red"; _emit(("● ", "bold " + col), ("Done" if ok else "Blocked", "bold " + col)); _markdown(body, bullet="")
+    else: _markdown(body)
+    if files:
+        _emit(("  ⎿  ", "grey50"), (f"Files ({len(files)})", "bold"))
+        for f in files: _emit(("       ", ""), (f, "cyan"))
+    if UIS["tools"]: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - UIS['t0'])}s · {UIS['tools']} tool call{'s' if UIS['tools'] != 1 else ''}", "grey50"))
+    _emit(("", ""))
+
+def _thinking(fn, agent):
+    if not _RICH or not sys.stdout.isatty(): return fn()
+    with UI.status(Text(f"✻ {agent.name} is thinking…", style="grey62"), spinner="dots"): return fn()

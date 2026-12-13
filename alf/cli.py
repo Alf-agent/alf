@@ -1,0 +1,124 @@
+"""Command line, REPL, doctor and entry point."""
+import argparse
+import readline
+import shutil
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from .agents import AGENTS, ORCH
+from .cognition import _cog_command, ui_answer, ui_banner, ui_error, ui_prompt, ui_warn
+from .core import CFG, ROOT, client
+from .deps import DEPS, PENDING, have, install_hint, install_package
+from .fs import _ui_command
+from .media import listen, speak
+from .preflight import preflight
+from .reasoning import think_act_reflect
+from .runner import delegate
+from .ui import splash
+from . import deps, fs, web, docs, media, scene, music, agents, memory, reasoning, cognition, runner, preflight, ui  # noqa: F401  (importing registers the tools)
+
+def doctor():
+    r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True)
+    print("ollama:", (r.stdout + r.stderr).strip() or "not found")
+    missing = []
+    for key, (kind, pkg) in DEPS.items():
+        ok = have(key); print(f"{pkg:18} {'ok' if ok else 'MISSING -> ' + install_hint(key)}")
+        if not ok: missing.append(key)
+    for b in ("say", "piper"): print(f"{b:18}", shutil.which(b) or "not found (TTS needs macOS say or piper)")
+    pips = [DEPS[k][1] for k in missing if DEPS[k][0] == "pip" and k not in ("mlx_whisper", "faster_whisper")]
+    if pips: print("\ninstall all missing Python packages at once:\n  " + " ".join([sys.executable, "-m", "pip", "install", *pips]) + "\n  or inside the agent: /install")
+    print("note: STT needs only ONE of mlx-whisper (Apple Silicon) / faster-whisper")
+    try:
+        urllib.request.urlopen(CFG["image_url"], timeout=3); print("image backend: reachable", CFG["image_url"])
+    except Exception as e:
+        print("image backend: NOT reachable", CFG["image_url"], f"({type(e).__name__})")
+    try:
+        print("llm endpoint OK:", ", ".join(m.id for m in client.models.list().data)[:200])
+        probe = {"type": "function", "function": {"name": "ping", "description": "Call with value ok.",
+                 "parameters": {"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}}}
+        m = client.chat.completions.create(model=CFG["model"], tools=[probe], temperature=0,
+            messages=[{"role": "user", "content": "Call the ping tool with value ok."}]).choices[0].message
+        print("tool calling:", "OK" if m.tool_calls else "NOT WORKING (update Ollama / llama-server --jinja)")
+    except Exception as e:
+        print("llm endpoint ERROR:", e)
+
+
+HELP = """commands:
+  <text>            task for the orchestrator (it picks the right sub-agents)
+  @name <text>      talk to one sub-agent: @coder @tester @reviewer @researcher @writer @designer @downloader
+  /tools            show which tools each agent has
+  /install [name]   install missing dependencies (asks approval for each); no name = everything that was reported missing
+  /listen [sec]     speak your task (microphone -> Whisper -> orchestrator), default 8 s
+  /speak            toggle reading replies aloud
+  /ws <path>        change workspace        /model <name>   change model
+  /yes              toggle auto-approve (shell commands, deletes)
+  /reset            clear orchestrator memory      /doctor   check dependencies
+  /rtl auto|native|shape|off   Persian/Arabic display mode      /clear   clear screen
+  /memory           show memory (working, episodic, semantic, skills); /memory add <fact> | forget <id> | clear <kind>
+  /skills           list skills;  /skill new|add|show|delete|on|off <name>   (agent-made skills need your approval)
+  /cog on|off       toggle think/act/reflect + memory
+  /help   /exit"""
+
+
+def repl():
+    global ROOT
+    splash()
+    hist = Path.home() / ".agent_history"
+    try: readline.read_history_file(hist)
+    except Exception: pass
+    msgs = [{"role": "system", "content": ORCH.system}]
+    ui_banner()
+    while True:
+        try: line = ui_prompt().strip()
+        except (EOFError, KeyboardInterrupt): print(); break
+        if not line: continue
+        try:
+            if line.split()[0] == "/listen":
+                parts = line.split(); line = listen(int(parts[1]) if len(parts) > 1 else 8)
+                print("🎙️  heard:", line)
+                if not line: continue
+            if line in ("/exit", "/quit", "exit"): break
+            elif _cog_command(line): pass
+            elif _ui_command(line): pass
+            elif line == "/help": print(HELP)
+            elif line == "/splash": splash()
+            elif line == "/doctor": doctor()
+            elif line == "/reset": msgs = msgs[:1]; print("memory cleared")
+            elif line == "/yes": CFG["yes"] = not CFG["yes"]; print("auto-approve:", CFG["yes"])
+            elif line.startswith("/install"):
+                names = line.split()[1:] or sorted(PENDING)
+                if not names: print("nothing pending. run /doctor to see what is missing")
+                for n in names: print(install_package(n))
+            elif line == "/speak": CFG["speak"] = not CFG["speak"]; print("speak replies:", CFG["speak"])
+            elif line == "/tools":
+                for a in [ORCH, *AGENTS.values()]: print(f"{a.name:12} {', '.join(a.tools)}")
+            elif line.startswith("/model "): CFG["model"] = line.split(None, 1)[1]; print("model:", CFG["model"])
+            elif line.startswith("/ws "):
+                set_root(Path(line.split(None, 1)[1]).expanduser().resolve()); ROOT.mkdir(parents=True, exist_ok=True); print("workspace:", ROOT)
+            elif line.startswith("@"):
+                name, _, task = line[1:].partition(" "); ui_answer(delegate(name, task))
+            else:
+                note = preflight(line)
+                if note is None: print("cancelled\n"); continue
+                msgs.append({"role": "user", "content": line + note}); reply = think_act_reflect(ORCH, msgs, line); ui_answer(reply)
+                if CFG["speak"]: speak(reply)
+        except KeyboardInterrupt: ui_warn("interrupted")
+        except Exception as e: ui_error(e)
+    try: readline.write_history_file(hist)
+    except Exception: pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Local multi-agent assistant")
+    ap.add_argument("task", nargs="*", help="one-shot task (omit for interactive mode)")
+    ap.add_argument("-w", "--workspace", default=".")
+    ap.add_argument("-y", "--yes", action="store_true", help="auto-approve shell commands and deletes")
+    a = ap.parse_args()
+    set_root(Path(a.workspace).expanduser().resolve()); ROOT.mkdir(parents=True, exist_ok=True); CFG["yes"] = a.yes
+    if a.task:
+        _t = " ".join(a.task); _n = preflight(_t)
+        if _n is None: sys.exit("cancelled")
+        print(think_act_reflect(ORCH, [{"role": "system", "content": ORCH.system}, {"role": "user", "content": _t + _n}], _t))
+    else: repl()
