@@ -23,6 +23,11 @@ _LOCK = threading.RLock()
 _ids = itertools.count(1)
 STATE = {"job": None, "worker": None, "attach": [], "questions": [], "cancel": threading.Event(), "t0": 0.0, "attach_key": False}
 HISTORY = [{"role": "system", "content": ORCH.system}]
+RECENT = []        # earlier tasks of this session: id, request, outcome, summary
+ORCH.system += (" Every user message is a NEW request. Never continue, retry or finish an earlier task unless the message says so or starts with [Follow-up to task #N]; "
+                "then work on that task only. If a request is unclear or could mean several things, ask the user with ask_user before acting. "
+                "Do not call create_skill or save memories unless the user asked for it.")
+HISTORY[0]["content"] = ORCH.system
 _real_input = builtins.input
 _real_ui_input = cognition.ui_input
 
@@ -46,22 +51,56 @@ def _worker():
     while True:
         job = _Q.get()
         if job.dropped: continue
-        STATE["job"], STATE["t0"] = job, time.time(); STATE["cancel"].clear()
+        STATE["job"], STATE["t0"] = job, time.time(); STATE["cancel"].clear(); out, outcome = "", "finished"
         try:
             HISTORY[0]["content"] = ORCH.system
             if job.kind == "delegate": out = REG["delegate"]["fn"](job.agent, job.text)
             else:
+                if CFG.get("isolate_tasks", True): del HISTORY[1:]     # every task starts clean: nothing of an earlier task leaks into this one
                 HISTORY.append({"role": "user", "content": job.text}); out = _tar(ORCH, HISTORY, job.line)
             _say(f"task #{job.id} finished: {_brief(job)}", "bold green"); ui_answer(out)
             if CFG.get("speak"): speak(str(out))
-        except KeyboardInterrupt: _repair_history(); _say(f"⏹ task #{job.id} cancelled", "yellow")
-        except Exception as e: ui_error(f"task #{job.id}: {type(e).__name__}: {e}")
+        except KeyboardInterrupt: outcome = "cancelled"; _repair_history(); _say(f"⏹ task #{job.id} cancelled", "yellow")
+        except Exception as e: outcome, out = "error", f"{type(e).__name__}: {e}"; ui_error(f"task #{job.id}: {type(e).__name__}: {e}")
         finally:
+            _remember(job, outcome, out)
             STATE["job"] = None
             with _LOCK: late, STATE["attach"] = STATE["attach"], []
             for t in late:
                 nxt = Job("task", t); _Q.put(nxt); _say(f"📎 the note arrived after the last step, so it runs next as task #{nxt.id}")
             if not _Q.empty(): _say(f"▶ next: #{_Q.queue[0].id} {_brief(_Q.queue[0])}")
+            
+def _remember(job, outcome, out):
+    if job.kind != "task": return
+    RECENT.append({"id": job.id, "request": job.line.replace("\n", " ").strip()[:200], "outcome": outcome, "summary": str(out).replace("\n", " ").strip()[:160]})
+    del RECENT[:-8]
+
+FOLLOWUP = re.compile(r"^(did|have|has|was|were|is)\s+(you|it|that|this|they)\b|\b(again|continue|retry|resume|still|same|previous|earlier|fixed|fix it|do it|that one|the last one|any luck|what happened|go on|keep going|try again|as before)\b|^(and|also|but|so|then|ok|okay|yes|no|now)\b|\b(it|that|this|them|those|these)\b", re.I)
+
+def _vague(line):
+    """A short message that points back at something ('did you fix it?', 'continue', 'add tests for it'). It carries no task details of its own."""
+    words = line.split()
+    return 0 < len(words) <= 8 and not line.lstrip().startswith(("/", "@")) and bool(FOLLOWUP.search(line)) and not re.search(r"[/\\~]|\w\.\w{1,5}\b", line)
+
+def _resolve_followup(content, line):
+    """Ask which earlier task a vague message means (or whether it is new) instead of guessing. Returns (content, line), or None to cancel."""
+    if not CFG.get("ask_followup", True) or not RECENT or not _vague(line): return content, line
+    cand = RECENT[-3:][::-1]
+    _say(f'❓ "{line.strip()[:70]}" sounds like a follow-up. Which task does it refer to?', "bold yellow")
+    for i, r in enumerate(cand, 1): _say(f"   {i}) #{r['id']} {r['request'][:60]}   [{r['outcome']}: {r['summary'][:50]}]")
+    _say("   n) a new, unrelated request      c) cancel")
+    for _ in range(3):
+        ans = _real_input(f"   choose 1-{len(cand)}, n or c: ").strip().lower()
+        if ans == "c": return None
+        if ans == "n":
+            text = _real_input("   describe the new request (Enter cancels): ").strip()
+            return (text, text) if text else None
+        if ans.isdigit() and 1 <= int(ans) <= len(cand):
+            r = cand[int(ans) - 1]
+            ctx = (f"[Follow-up to task #{r['id']}]\nEarlier request: {r['request']}\nWhat happened: {r['outcome']}: {r['summary']}\n"
+                   "The message below is about THAT task only. Do not touch any other earlier task.\n\n")
+            return ctx + content, f"{r['request']} (follow-up: {line.strip()})"
+    return None
 
 def _enqueue(job):
     if STATE["worker"] is None or not STATE["worker"].is_alive():
@@ -168,6 +207,9 @@ def submit(agent, msgs, line):
     last = msgs[-1] if msgs and msgs[-1].get("role") == "user" else None
     content = last["content"] if last else line
     if last: msgs.pop()                    # the conversation lives in HISTORY, owned by the worker
+    res = _resolve_followup(content, line)
+    if res is None: _say("cancelled", "yellow"); return ""
+    content, line = res
     hint = models.prepare(line)
     if hint is None: _say("cancelled", "yellow"); return ""
     return _enqueue(Job("task", content + hint, line))
@@ -261,7 +303,7 @@ def _command(line):
         return True
     if cmd in ("/reset", "/ws") and (STATE["job"] is not None or not _Q.empty()):
         print(f"{cmd} is not possible while tasks are running or queued. Use /cancel all first."); return True
-    if cmd == "/reset": HISTORY[:] = HISTORY[:1]; return False
+    if cmd == "/reset": HISTORY[:] = HISTORY[:1]; RECENT.clear(); return False
     if cmd in COMMANDS:
         try: COMMANDS[cmd](arg)
         except Exception as e: print(f"❌ {cmd}: {type(e).__name__}: {e}")

@@ -169,12 +169,11 @@ def _build_context(request, who="orchestrator"):
     if rest and who == "orchestrator": parts.append("Other skills (load with use_skill): " + ", ".join(rest[:20]))
     sem = _mem_read("semantic")
     facts = _rank(sem, request, lambda x: x["text"] + " " + x.get("tags", ""), 5)
-    prof = [x for x in sem if "user" in x.get("tags", "").lower() and x not in facts][-3:]
+    prof = [x for x in sem if "user" in x.get("tags", "").lower() and "auto" not in x.get("tags", "").lower() and x not in facts][-3:]   # task details saved automatically are only shown when they match the request
     if facts or prof: parts.append("## Known facts (semantic memory)\n" + "\n".join("- " + x["text"] for x in prof + facts))
     eps = _rank(_mem_read("episodic"), request, lambda x: x.get("request", "") + " " + x.get("lesson", ""), 2, minscore=2)
     if eps: parts.append("## Similar past requests (episodic memory)\n" + "\n".join(f"- {x['ts']}: '{x['request'][:120]}' -> {x.get('verdict', '?')}. {x.get('lesson', '')}" for x in eps))
     return "\n\n".join(parts)
-
 
 def _agent_context(task, name):
     if not CFG.get("cognition", True): return ""

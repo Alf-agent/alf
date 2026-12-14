@@ -224,7 +224,7 @@ def _mcp_cmd(arg):
         for n, c in conf.items(): print(f"  {n:14} {' '.join(c['command'])}   {'running, ' + str(len(LOADED.get('mcp:' + n, {}).get('tools', []))) + ' tools' if n in SERVERS else 'stopped'}")
         if not conf: print("  none. Example: /mcp add files npx -y @modelcontextprotocol/server-filesystem ~/projects")
     elif sub == "add" and len(rest.split()) >= 2:
-                name, *cmd = shlex.split(rest); env = {}
+        name, *cmd = shlex.split(rest); env = {}
         while len(cmd) >= 2 and cmd[0] == "--env" and "=" in cmd[1]:
             k, _, v = cmd[1].partition("="); env[k] = v; cmd = cmd[2:]
             if not v.startswith(("env:", "vault:", "keychain:")): print(f"⚠ {k} is stored as plain text in mcp.json. Safer: /vault set <name>, then --env {k}=vault:<name>")

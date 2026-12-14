@@ -1,0 +1,56 @@
+name: Prepare release
+
+# Run this by hand (Actions > Prepare release > Run workflow).
+# It raises the version, writes the CHANGELOG entry from the commits since the last tag and opens a pull request.
+# Merge the pull request, then tag it:  git pull && python scripts/release.py tag --push
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "auto, patch, minor, major, or an exact version such as 0.2.0 or 0.2.0rc1"
+        required: true
+        default: auto
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Raise the version and write the CHANGELOG entry
+        id: bump
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          python scripts/release.py bump "$BUMP"
+          echo "version=$(python scripts/release.py current)" >> "$GITHUB_OUTPUT"
+
+      - name: Open the release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "release/v${VERSION}"
+          git add -A
+          git commit -m "release: v${VERSION}"
+          git push origin "release/v${VERSION}"
+          python scripts/release.py notes > pr-body.md
+          gh pr create --base "$BASE" --head "release/v${VERSION}" --title "Release v${VERSION}" --body-file pr-body.md
