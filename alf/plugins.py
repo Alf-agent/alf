@@ -112,14 +112,17 @@ def load_plugins():
             except Exception as e: print(f"❌ plugin {ep.name}: {type(e).__name__}: {e}")
     except Exception: pass
 
-
+def _resolve_env(env):
+    try: from . import vault
+    except Exception: return dict(env or {})
+    return vault.resolve_env(env or {})
 # ---------------------------------------------------------------- MCP client (stdio, JSON-RPC 2.0, one message per line)
 class MCPServer:
     def __init__(self, name, command, env=None):
         self.name, self.command, self.next_id, self.waiting, self.lock = name, command, 0, {}, threading.Lock()
         HOME.mkdir(parents=True, exist_ok=True)
         self.log = open(HOME / f"mcp-{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.log", "ab")
-        self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1, env={**os.environ, **(env or {})}, cwd=str(core.ROOT))
+        self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1, env={**os.environ, **_resolve_env(env)}, cwd=str(core.ROOT))
         threading.Thread(target=self._read, daemon=True).start()
 
     def _send(self, msg):
@@ -221,10 +224,13 @@ def _mcp_cmd(arg):
         for n, c in conf.items(): print(f"  {n:14} {' '.join(c['command'])}   {'running, ' + str(len(LOADED.get('mcp:' + n, {}).get('tools', []))) + ' tools' if n in SERVERS else 'stopped'}")
         if not conf: print("  none. Example: /mcp add files npx -y @modelcontextprotocol/server-filesystem ~/projects")
     elif sub == "add" and len(rest.split()) >= 2:
-        name, *cmd = shlex.split(rest)
-        try: names = connect_mcp(name, cmd)
+                name, *cmd = shlex.split(rest); env = {}
+        while len(cmd) >= 2 and cmd[0] == "--env" and "=" in cmd[1]:
+            k, _, v = cmd[1].partition("="); env[k] = v; cmd = cmd[2:]
+            if not v.startswith(("env:", "vault:", "keychain:")): print(f"⚠ {k} is stored as plain text in mcp.json. Safer: /vault set <name>, then --env {k}=vault:<name>")
+        try: names = connect_mcp(name, cmd, env)
         except Exception as e: print(f"❌ could not start MCP server: {type(e).__name__}: {e}"); return
-        conf[name] = {"command": cmd, "grant": ["coder", "researcher"]}; HOME.mkdir(parents=True, exist_ok=True); MCP_FILE.write_text(json.dumps(conf, indent=2), encoding="utf-8")
+        conf[name] = {"command": cmd, "grant": ["coder", "researcher"], **({"env": env} if env else {})}; HOME.mkdir(parents=True, exist_ok=True); MCP_FILE.write_text(json.dumps(conf, indent=2), encoding="utf-8")
         print(f"🔌 MCP {name}: {len(names)} tools → coder, researcher: {', '.join(names)}")
     elif sub == "remove" and rest:
         if rest in SERVERS: SERVERS.pop(rest).stop()

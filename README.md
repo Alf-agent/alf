@@ -1,6 +1,6 @@
 # Alf
 
-Alf is a local multi-agent assistant for the terminal. An orchestrator reads your request, plans it, and hands the work to specialist agents (coder, tester, reviewer, researcher, writer, designer, downloader) that use real tools: files, shell, web, documents, images, speech, video and animated scenes. It runs against [Ollama](https://ollama.com) or any OpenAI-compatible server, so your files and prompts stay on your machine unless you choose a cloud model.
+Alf is a local multi-agent assistant for the terminal. An orchestrator reads your request, plans it, and hands the work to specialist agents (coder, tester, reviewer, researcher, writer, designer, downloader) that use real tools: files, shell, web, documents, images, speech, video and animated scenes. It can also work with your own services (n8n, Gmail, Google Drive, websites, any REST API) through connections whose passwords and tokens the model never sees. It runs against [Ollama](https://ollama.com) or any OpenAI-compatible server, so your files and prompts stay on your machine unless you choose a cloud model.
 
 ## Contents
 
@@ -9,9 +9,12 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Working while a task runs](#working-while-a-task-runs)
+- [Writing multi-line prompts](#writing-multi-line-prompts)
 - [Using other models (Gemini and more)](#using-other-models-gemini-and-more)
 - [Plugins and MCP tools](#plugins-and-mcp-tools)
+- [Connecting external services](#connecting-external-services)
 - [Working in a project folder and Git](#working-in-a-project-folder-and-git)
+- [Memory](#memory)
 - [Configuration](#configuration)
 - [Commands and keys](#commands-and-keys)
 - [Skills](#skills)
@@ -25,11 +28,13 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 
 - **Think, Act, Reflect** around every request: a short visible plan, tool use, then a self-check that can trigger one retry.
 - **Several prompts at once**: keep typing while a task runs. Prompts are queued, or attached to the running task.
+- **Multi-line prompts**: Shift+Enter (after a one-time terminal setup), Esc then Enter, or just paste several lines.
 - **Other models as sub-agents**: say "use gemini to ..." and Alf delegates that work to the model, while the orchestrator stays in control.
 - **Plugins and MCP**: add your own tools with a small Python file, a pip package, or any MCP tool server.
+- **External services**: connect n8n, Gmail, Google Drive, websites and REST APIs with `/connect`. Credentials live in a vault and are added by Alf, never by the model.
 - **Memory**: working (current request), episodic (past requests and lessons), semantic (facts about you and your projects) and procedural (skills).
 - **Skills**: reusable playbooks stored as `SKILL.md`. You can write them, or Alf can propose one after solving something new (always with your approval).
-- **Guard rails**: file tools are confined to the workspace, shell commands and deletes ask first, dependency installs come from a fixed allow-list, memory refuses to store secrets, plugins must be trusted before they run.
+- **Guard rails**: file tools are confined to the workspace and cannot touch credential folders, shell commands and deletes ask first, writes to external services ask first, stored secrets are removed from everything a model receives, dependency installs come from a fixed allow-list, memory refuses to store secrets, plugins must be trusted before they run.
 - **Media**: images (Stable Diffusion API compatible), text-to-speech, speech-to-text, narrated videos, procedural animated scenes (GIF/MP4) and background music.
 - **Documents**: Markdown, HTML, DOCX, PDF, spreadsheets, slides and charts; plain-text and config files such as `.gitignore` are written exactly as given.
 
@@ -37,6 +42,8 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 
 - Python 3.10 or newer
 - A model server with tool calling, for example Ollama (`ollama pull qwen3:8b`)
+- `prompt_toolkit` for the multi-line prompt, Ctrl+J and the queue display (without it Alf falls back to a plain input line and says so)
+- Optional: `keyring` (stores secrets in the macOS Keychain instead of a file)
 - Optional system tools: `ffmpeg` (video, audio, music), `git`; macOS `say` or `piper` for speech
 
 ## Install
@@ -44,10 +51,16 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 ```bash
 python3 -m venv ~/.agent-venv && source ~/.agent-venv/bin/activate
 pip install -e ".[all]"          # from a clone of this repository
+pip install prompt_toolkit keyring   # multi-line prompt, Ctrl+J, Keychain storage
 alf --help
 ```
 
-Extras: `docs` (DOCX, XLSX, PPTX, PDF, charts), `web` (search, page parsing), `media` (Pillow), `stt` (faster-whisper), `stt-mlx` (mlx-whisper, Apple Silicon), `all`, `dev` (build and release tools). Inside Alf, `/doctor` shows what is missing and `/install` installs it after asking.
+Extras: `docs` (DOCX, XLSX, PPTX, PDF, charts), `web` (search, page parsing), `media` (Pillow), `stt` (faster-whisper), `stt-mlx` (mlx-whisper, Apple Silicon), `all`, `dev` (build and release tools). Inside Alf, `/doctor` shows what is missing and `/install` installs it after asking:
+
+```text
+❯ /doctor
+❯ /install keyring
+```
 
 ## Quick start
 
@@ -63,6 +76,7 @@ Typical requests:
 - "research X and write a report in docs/"
 - "make a sunset scene with a robot and put media/song.mp3 on it"
 - "use gemini to refactor src/utils.py"
+- "check my n8n workflows and tell me which are inactive" (after `/connect add`, see [Connecting external services](#connecting-external-services))
 
 ## Working while a task runs
 
@@ -71,7 +85,7 @@ You do not have to wait for a task to finish. The prompt stays open while Alf wo
 | You do this | What happens |
 |---|---|
 | Type a new request and press **Enter** | It is **queued**. It starts automatically when the current task is finished. |
-| Press **Ctrl+J**, or start the line with `+ ` | The text is **attached to the running task**. The orchestrator reads it before its next step and adjusts its plan. |
+| Press **Ctrl+J**, or start the line with `+ ` | The text is **attached to the running task**. The orchestrator reads it before its next step and adjusts its plan. (`+ ` works everywhere; Ctrl+J needs `prompt_toolkit`.) |
 | `/queue` | Shows the running task and the queue. |
 | `/cancel` or **Ctrl+C** | Stops the running task at its next step. |
 | `/cancel <n>` or `/cancel all` | Removes queued task `n`, or everything. |
@@ -91,12 +105,43 @@ Examples:
 Good to know:
 
 - **Ctrl+Enter**: most terminals send the same key for Enter and Ctrl+Enter, so Alf cannot tell them apart by itself. Use **Ctrl+J** or `+ `. If your terminal can send the sequence `ESC [ 13 ; 5 u` (or `ESC [ 27 ; 5 ; 13 ~`) for Ctrl+Enter, Alf treats it as Ctrl+J.
-- **Esc, then Enter** still inserts a new line in your prompt.
 - Tasks run **one after another**, not in parallel.
 - An attached note is read by the orchestrator. A sub-agent that is already in the middle of its work will not see it; the orchestrator passes it on at its next step. If the task has already finished, the note simply runs as the next task.
 - Questions and approvals from a running task (`allow? [y/N]`, or a question to you) appear above the prompt. Type the answer at the prompt and press Enter.
 - `/reset` and `/ws` are refused while tasks are running or queued. Use `/cancel all` first.
 - While the prompt is open, the "thinking" spinner is turned off.
+
+## Writing multi-line prompts
+
+Enter sends the prompt, so a new line needs another key.
+
+| Method | Works |
+|---|---|
+| **Esc**, then **Enter** (or **Option+Enter** when your terminal sends Option as Esc+) | everywhere `prompt_toolkit` is installed |
+| **Shift+Enter** | after a one-time terminal setup (below) |
+| Paste several lines | always; the whole paste stays in one prompt and Enter sends it |
+
+Terminals send the same byte for Enter and Shift+Enter, so Alf can only see Shift+Enter if your terminal is set to send `Esc` followed by `Enter` (bytes `0x1b 0x0d`) for it. Run `/keys` in Alf to see the exact line for the terminal you are using, and `/keys test` to check what a key sends (Ctrl+D quits).
+
+| Terminal | One-time setup |
+|---|---|
+| iTerm2 | Settings > Profiles > Keys > Key Mappings > **+** > press Shift+Return > Action: Send Hex Code > `0x1b 0x0d` |
+| Ghostty | config: `keybind = shift+enter=text:\x1b\r` |
+| kitty | `kitty.conf`: `map shift+enter send_text all \x1b\r` |
+| WezTerm | `wezterm.lua` keys: `{ key = "Enter", mods = "SHIFT", action = wezterm.action.SendString("\x1b\r") }` |
+| VS Code terminal | `keybindings.json`: `{ "key": "shift+enter", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001b\r" }, "when": "terminalFocus" }` |
+| macOS Terminal.app | Shift+Return cannot be remapped. Turn on Settings > Profiles > Keyboard > "Use Option as Meta key" and press Option+Enter. |
+
+Sample:
+
+```text
+❯ write a script that
+  1. reads data.csv      <- Shift+Enter (or Esc, Enter) between lines
+  2. prints the totals
+  <Enter sends all three lines as one request>
+```
+
+Terminals that report Shift+Enter as `ESC [ 13 ; 2 u` or `ESC [ 27 ; 2 ; 13 ~` work without any mapping.
 
 ## Using other models (Gemini and more)
 
@@ -111,8 +156,9 @@ use gemini to create a REST API in src/api
 How it works:
 
 1. Alf looks for the name in your models (`/model`) and on your model server.
-2. If the model is not set up yet, Alf tells you and asks for an API key or token (input is hidden). It checks the key by listing the provider's models, lets you pick one (the newest Flash model is the default for Gemini), and saves it in `~/.alf/settings.json` (file mode 600). If `GEMINI_API_KEY` is set in your environment, Alf offers to use it and stores only `env:GEMINI_API_KEY`.
+2. If the model is not set up yet, Alf tells you and asks for an API key or token (input is hidden). It checks the key by listing the provider's models, lets you pick one (the newest Flash model is the default for Gemini), and saves it in `~/.alf/settings.json` (file mode 600). If `GEMINI_API_KEY` is set in your environment, Alf offers to use it and stores only `env:GEMINI_API_KEY`. A token can also be a vault reference such as `vault:gemini-key` (see [Secrets and the vault](#secrets-and-the-vault)).
 3. The model becomes an extra agent with the coding, research and writing tools. The **orchestrator keeps running on your default model**, hands the job to that agent, checks the result and talks to you. The sub-agent never asks you anything directly.
+4. External connections (see below) are **not** available to these agents unless you grant them explicitly with `/connect grant`, because everything a connection returns would be sent to that model's provider.
 
 Built-in providers (OpenAI-compatible endpoints): `gemini` (`https://generativelanguage.googleapis.com/v1beta/openai/`), `openai`, `openrouter`. For any other provider, register it yourself:
 
@@ -125,7 +171,7 @@ Notes:
 
 - The model that runs the orchestrator itself is ignored when you mention it.
 - A mention only counts after words like `use`, `using`, `with`, `via`, `ask` (or `با` / `از` / `توسط`), after `@`, or at the start of a line followed by a comma. "create a gemini constellation script" does not switch models.
-- Keep tokens out of git. Use `env:VARIABLE_NAME` for workspace settings.
+- Keep tokens out of git. Use `env:VARIABLE_NAME` or `vault:NAME` for workspace settings.
 - Cloud models receive the prompts and file contents that Alf sends them. Use them only for work you are comfortable sharing.
 
 ## Plugins and MCP tools
@@ -202,6 +248,14 @@ A package can register itself in the entry-point group `alf.plugins`. The entry 
 my_tools = "my_package.alf_plugin:register"
 ```
 
+```python
+# my_package/alf_plugin.py
+def register(api):
+    @api.tool("Say hi.", name=("string", "Who"))
+    def say_hi(name):
+        return "hi " + name
+```
+
 ### 3. An MCP server
 
 Alf can use tools from any [Model Context Protocol](https://modelcontextprotocol.io) server that speaks over standard input/output:
@@ -218,6 +272,203 @@ Alf can use tools from any [Model Context Protocol](https://modelcontextprotocol
 - Output from MCP tools is marked as untrusted data.
 - Servers are saved in `~/.alf/mcp.json` and started again when Alf starts. Their logs are in `~/.alf/mcp-<name>.log`.
 
+**Servers that need a token.** Put the token in the vault and pass it as an environment variable of the server process. `mcp.json` then holds only the reference:
+
+```text
+/vault set notes-token
+/mcp add notes --env NOTES_TOKEN=vault:notes-token npx -y some-notes-mcp-server
+```
+
+`--env KEY=env:NAME` reads the value from your shell environment instead. A literal value (`--env KEY=abc`) is accepted but stored as plain text, and Alf warns you.
+
+## Connecting external services
+
+Use `/connect` to let Alf work with the services you already use: n8n and other automation or AI tools, Gmail, Google Drive and other storages, websites, and any REST API. You add a **connection** once. After that you ask in plain language, for example "list my unread emails" or "run my daily report workflow in n8n", and the agent calls the service for you.
+
+### How it works
+
+- You create connections yourself with `/connect`. The agents cannot add, change or read connections, and they have no tool that reveals a secret.
+- The agents get two tools: `connector_list` (what is available to them) and `connector_call` (call a service). Alf adds the credential to the request. The model only sees names, paths and results.
+- Every connection has a policy: allowed host, allowed paths, read-only or ask-before-writing, a rate limit, and the list of agents that may use it.
+- Before every model call, Alf removes any stored secret value from the messages. Results from a service are cut to 6000 characters and marked `UNTRUSTED CONNECTOR OUTPUT`.
+- Every call is written to `~/.alf/audit.log`.
+
+### Quick start
+
+```text
+/connect add my-n8n --preset n8n --url [https://n8n.example.com](https://n8n.example.com) --grant researcher
+```
+
+Alf asks for the API key with hidden input and stores it in the vault. Then check it and use it:
+
+```text
+❯ /connect test my-n8n /api/v1/workflows
+❯ list my n8n workflows and tell me which ones are inactive
+```
+
+### Use cases
+
+Each case shows the command that sets it up and a request you can type afterwards.
+
+**1. n8n: read workflows and trigger a webhook.** n8n's public API uses the `X-N8N-API-KEY` header. The preset allows `/api/v1/`, `/webhook/` and `/webhook-test/` and asks you before every write (a webhook trigger is a POST).
+
+```text
+/connect add my-n8n --preset n8n --url [https://n8n.example.com](https://n8n.example.com) --grant researcher --grant coder
+```
+
+```text
+❯ list my n8n workflows
+❯ trigger the webhook daily-report in n8n with {"day": "monday"}
+  Allow?  my-n8n: POST [https://n8n.example.com/webhook/daily-report](https://n8n.example.com/webhook/daily-report)  body: {"day": "monday"}
+  allow? [y/N] y
+```
+
+**2. A service on your own machine or network.** Add `--local`. Without it, Alf refuses plain `http` and private or loopback addresses.
+
+```text
+/connect add n8n-local --preset n8n --url http://localhost:5678 --local
+```
+
+**3. Gmail, read only.** Create an OAuth client of type "Desktop app" in your own Google Cloud project and enable the Gmail API. Then:
+
+```text
+/connect add mail --preset gmail --client-id <your-client-id>
+```
+
+Alf asks for the client secret (hidden), opens your browser to sign in (authorization code with PKCE on a loopback port) and keeps the refresh token in the vault. The preset requests only the `gmail.readonly` scope.
+
+```text
+❯ show the subjects of my 5 newest unread emails
+❯ find emails from my bank this month and summarize them
+```
+
+To allow sending, add the send scope and ask-before-write: `/connect add mail-send --preset gmail --client-id <id> --scope https://www.googleapis.com/auth/gmail.send --policy ask --path /gmail/v1/users/me/messages/send --grant coder`. Keep reading and sending in separate connections and give them to different agents.
+
+**4. Google Drive, read only.**
+
+```text
+/connect add drive --preset drive --client-id <your-client-id>
+```
+
+```text
+❯ list the 10 most recently changed files in my Drive
+❯ find the file named "budget" in Drive and summarize it
+```
+
+**5. A website or documentation (no login).** Limit it to the part of the site you want:
+
+```text
+/connect add docs --preset website --url [https://docs.example.com](https://docs.example.com) --path /guide/
+```
+
+```text
+❯ read the installation page in docs and list the steps
+```
+
+**6. Any REST API with a bearer token.**
+
+```text
+/connect add tickets --preset rest --url [https://api.example.com](https://api.example.com) --path /v1/tickets --path /v1/users
+```
+
+Alf asks for the token (hidden). If the token is already in an environment variable, skip the prompt: `--secret env:TICKETS_TOKEN`.
+
+**7. APIs that use another login style.**
+
+```text
+/connect add wiki   --auth basic  --user me        --url [https://wiki.example.com](https://wiki.example.com)
+/connect add maps   --auth query  --param api_key  --url [https://maps.example.com](https://maps.example.com)
+/connect add custom --auth header --header X-Api-Key --url [https://api.example.com](https://api.example.com)
+```
+
+**8. Storage services.** Dropbox, OneDrive/Microsoft Graph and similar services that accept a bearer token or OAuth work through `--preset rest` (or `--auth oauth` with `--auth-url`, `--token-url` and `--scope`). Services that need request signing, such as S3, are not supported yet.
+
+```text
+/connect add files --auth oauth --url [https://graph.example.com](https://graph.example.com) --client-id <id> --auth-url [https://login.example.com/authorize](https://login.example.com/authorize) --token-url [https://login.example.com/token](https://login.example.com/token) --scope files.read --path /v1/drive/
+```
+
+**9. Allow writes, with approval.** Connections are read-only unless you switch them:
+
+```text
+/connect policy tickets ask      # POST, PUT, PATCH and DELETE are allowed, each one after you approve it
+/connect policy tickets read     # back to read-only
+```
+
+**10. Choose who may use a connection.** The default is `researcher`. Cloud sub-agents (for example `gemini`) are not allowed unless you add them, and Alf asks you to confirm because that provider receives whatever the connection returns.
+
+```text
+/connect grant my-n8n coder
+/connect ungrant my-n8n researcher
+```
+
+**11. Rotate or remove.**
+
+```text
+/connect oauth mail          # sign in again (for example after a Google permission change)
+/connect remove mail         # revokes the token at the provider when it has a revoke URL, then deletes the secrets
+/vault set conn.my-n8n       # replace a stored API key (the vault name of connection my-n8n)
+```
+
+### Command reference
+
+| Command | What it does |
+|---|---|
+| `/connect` or `/connect list` | list connections, what each allows and who may use it |
+| `/connect add <name> [options]` | create or replace a connection (see options below) |
+| `/connect show <name>` | print the settings of a connection (references only, never secrets) |
+| `/connect test <name> [path]` | do a read-only test call; the default path is the first allowed path |
+| `/connect policy <name> read\|ask` | read-only, or allow writes after approval |
+| `/connect grant <name> <agent>`, `/connect ungrant <name> <agent>` | choose which agents may use it |
+| `/connect oauth <name>` | sign in again |
+| `/connect remove <name>` | delete it, revoke the token if possible, delete its secrets |
+
+Options of `/connect add`:
+
+| Option | Meaning |
+|---|---|
+| `--preset rest\|website\|n8n\|gmail\|drive` | defaults for URL, login style, allowed paths and policy (default `rest`) |
+| `--url <url>` | base URL of the service (`https` unless `--local`) |
+| `--auth none\|bearer\|header\|basic\|query\|oauth` | how the credential is sent |
+| `--header NAME`, `--param NAME`, `--user NAME` | header name, query parameter name, or user name for `header`, `query` and `basic` |
+| `--secret REF` | use `env:NAME` or `vault:NAME` instead of being asked for the secret |
+| `--path PREFIX` | allowed path prefix; repeat the option for several (default `/`) |
+| `--host HOST` | allowed host; repeat for several and include the main host too (default: the host of `--url`) |
+| `--policy read\|ask` | read-only (default) or ask before every write |
+| `--grant AGENT` | agents that may use it; repeat for several (default `researcher`) |
+| `--local` | allow `http` and private or local addresses |
+| `--rate N` | maximum calls per minute (default 30) |
+| `--desc TEXT` | description shown to the agents |
+| `--client-id`, `--auth-url`, `--token-url`, `--revoke-url`, `--scope` | OAuth settings (the Google presets fill in the URLs; `--scope` can be repeated) |
+
+To change a connection, run `/connect add` again with the same name. Use `--secret vault:conn.<name>` to keep the stored secret.
+
+### Secrets and the vault
+
+Secrets are stored in the macOS Keychain when `keyring` is installed, otherwise in `~/.alf/vault.json` (mode 600, not encrypted). Configuration files only contain references:
+
+| Reference | Meaning |
+|---|---|
+| `vault:NAME` (or `keychain:NAME`) | a secret stored with `/vault set NAME` |
+| `env:NAME` | a variable from your shell environment |
+
+```text
+/vault                    # list the names (values are never shown)
+/vault set gemini-key     # hidden prompt
+/vault remove gemini-key
+/model token gemini vault:gemini-key
+```
+
+### What protects you
+
+- **The model never holds a credential.** Alf adds it to the request, and stored secrets (and OAuth access tokens) are removed from the messages before every model call, local or cloud.
+- **Protected folders.** File tools and shell commands are blocked from `~/.alf`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `~/Library/Keychains` and `<workspace>/.alf`. This matters if your workspace is your home folder. Add more with `/settings set protected_paths '["~/secrets"]'`.
+- **Narrow reach.** Each call is limited to the connection's host and allowed paths. Redirects are not followed, `..` in paths is rejected, plain `http` and private addresses need `--local`.
+- **Writes need you.** A POST, PUT, PATCH or DELETE is refused on a read-only connection, and on an `ask` connection you see the exact call before it is sent.
+- **Content is untrusted.** An email or web page can contain instructions aimed at the agent. Alf labels connection output as untrusted and the agents are told not to follow it. For the same reason, keep connections that read private data apart from connections that can send or publish, and grant them to different agents.
+- **Audit.** `~/.alf/audit.log` has one JSON line per call (time, agent, connection, method, path, status) and never a secret.
+
+Limits: redaction removes exact secret values, so a service that echoes a transformed secret is not caught. The shell guard looks for protected paths in the command text, and a determined command can get around it, so read the commands you approve. Without `keyring` the vault file is not encrypted.
+
 ## Working in a project folder and Git
 
 Shell commands run in the **project folder of the task**: Alf takes the folder that contains the task's expected files. You can see it in the approval box, for example `$ cd '/Users/you/proj' && git add .`.
@@ -227,9 +478,52 @@ Shell commands run in the **project folder of the task**: Alf takes the folder t
 - If the same failing call is repeated three times, Alf stops that task instead of looping.
 - To keep everything inside one project, start Alf with `alf -w <project folder>`.
 
+Sample:
+
+```bash
+alf -w ~/projects/demo "create hello.py that prints hello, then git init and commit it"
+git -C ~/projects/demo log --oneline      # check the result yourself
+```
+
+## Memory
+
+Alf remembers facts about you and your projects between sessions. You can inspect and edit everything. Memory refuses to store secrets such as keys and passwords.
+
+```text
+/memory                                   show what is stored
+/memory add I prefer pytest over unittest
+/memory forget 146859                     remove one item by its id
+/memory clear episodic                    clear one kind of memory
+/cog off                                  turn think/act/reflect and memory off for this session
+```
+
 ## Configuration
 
-Settings live in `~/.alf/settings.json` (global) and `<workspace>/.alf/settings.json` (this project; overrides global). Order of precedence: built-in defaults and environment variables, then global, then workspace, then a model chosen with `/model` in the session. Models, URLs and tokens are stored there; a token can be literal, `none`, or `env:VARIABLE_NAME`. Use `/model` to list and switch, `/model add` to register a model, and `/settings` to inspect or edit. Keep `.alf/` out of git if a workspace file holds a token.
+Settings live in `~/.alf/settings.json` (global) and `<workspace>/.alf/settings.json` (this project; overrides global). Order of precedence: built-in defaults and environment variables, then global, then workspace, then a model chosen with `/model` in the session. Models, URLs and tokens are stored there; a token can be literal, `none`, `env:VARIABLE_NAME` or `vault:NAME`. Use `/model` to list and switch, `/model add` to register a model, and `/settings` to inspect or edit. Keep `.alf/` out of git if a workspace file holds a token.
+
+Sample `~/.alf/settings.json`:
+
+```json
+{
+  "default_model": "qwen3:8b",
+  "max_steps": 40,
+  "protected_paths": ["~/secrets"],
+  "models": {
+    "qwen3:8b": { "base_url": "http://localhost:11434/v1", "token": "none" },
+    "gemini":   { "base_url": "[https://generativelanguage.googleapis.com/v1beta/openai/](https://generativelanguage.googleapis.com/v1beta/openai/)", "token": "vault:gemini-key" }
+  }
+}
+```
+
+Edit from inside Alf instead of by hand:
+
+```text
+/settings                                  show the merged settings (tokens masked)
+/settings set max_steps 40
+/settings set protected_paths '["~/secrets"]'
+/settings set speak true --workspace       only for this project
+/settings unset max_steps
+```
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -239,7 +533,7 @@ Settings live in `~/.alf/settings.json` (global) and `<workspace>/.alf/settings.
 | `IMAGE_URL` | `http://127.0.0.1:7860` | image server |
 | `IMAGE_MODEL`, `IMAGE_API_KEY` | empty, `none` | model and key for the image server |
 | `AGENT_MEMORY_DIR` | `~/.agent_memory` | where memory and skills live |
-| `ALF_HOME` | `~/.alf` | settings, plugins, MCP configuration |
+| `ALF_HOME` | `~/.alf` | settings, plugins, MCP, vault and connection configuration |
 | `ALF_SPLASH`, `ALF_BOX` | `1` | set to `0` for a one-line header or the plain prompt |
 | `NO_COLOR` | unset | disable colors |
 
@@ -253,10 +547,13 @@ The image server is only checked when your request asks Alf to **create** an ima
 | `@coder <text>` (or any agent, or a model such as `@gemini`) | talk to one agent |
 | `use <model> to ...` | do the work with that model as a sub-agent |
 | `/queue`, `/cancel [n\|all]`, `/attach <text>` | see the queue, stop or remove tasks, attach a note to the running task |
+| `/connect`, `/connect add\|show\|test\|policy\|grant\|ungrant\|oauth\|remove` | external services (n8n, Gmail, Drive, websites, REST APIs) |
+| `/vault`, `/vault set\|remove <name>` | secrets (values are never shown) |
+| `/keys`, `/keys test` | which keys do what, how to set up Shift+Enter, and a key tester |
 | `/model`, `/model <name>`, `/model add\|token\|default\|remove` | list, switch and manage models and tokens |
 | `/settings`, `/settings set <key> <value> [--workspace]` | show and edit settings |
 | `/plugins`, `/plugins new\|trust\|reload` | manage plugins |
-| `/mcp`, `/mcp add\|remove` | manage MCP tool servers |
+| `/mcp`, `/mcp add <name> [--env KEY=REF] <command>`, `/mcp remove <name>` | manage MCP tool servers |
 | `/tools`, `/doctor`, `/install [name]` | tools per agent, dependency check, install |
 | `/memory`, `/memory add <fact>`, `/memory forget <id>`, `/memory clear <kind>` | inspect and edit memory |
 | `/skills`, `/skill new\|add\|show\|delete\|on\|off` | manage skills |
@@ -268,7 +565,7 @@ The image server is only checked when your request asks Alf to **create** an ima
 | Key | What it does |
 |---|---|
 | **Enter** | send the prompt (queue it if a task is running) |
-| **Esc**, then **Enter** | new line inside the prompt |
+| **Shift+Enter**, or **Esc** then **Enter** | new line inside the prompt (Shift+Enter needs a one-time terminal setup, see [Writing multi-line prompts](#writing-multi-line-prompts)) |
 | **Ctrl+J** | send the prompt as a note for the running task |
 | **Ctrl+C** | stop the running task; press again when idle to quit |
 
@@ -289,16 +586,25 @@ triggers: project, setup, scaffold
 
 Matching skills are added to the request automatically. Skills contain instructions only, never code that runs by itself.
 
+```text
+/skills                 list skills
+/skill new my-skill     create a skill
+/skill off my-skill     turn one off without deleting it
+```
+
 ## Where Alf stores things
 
 | Path | Content |
 |---|---|
-| `~/.alf/settings.json` | global settings, models and tokens (mode 600) |
+| `~/.alf/settings.json` | global settings, models and token references (mode 600) |
 | `<workspace>/.alf/settings.json` | project settings (overrides global) |
+| `~/.alf/vault.json` | names of stored secrets; the values too when the macOS Keychain (`keyring`) is not available (mode 600) |
+| `~/.alf/connectors.json` | your connections: hosts, paths, policy, references to secrets (never secrets) |
+| `~/.alf/audit.log` | one line per call to an external service |
 | `~/.alf/plugins/<name>/` | your plugins |
 | `<workspace>/.alf/plugins/<name>/` | project plugins |
 | `~/.alf/plugins.trust.json` | hashes of the plugins you approved |
-| `~/.alf/mcp.json`, `~/.alf/mcp-<name>.log` | MCP servers and their logs |
+| `~/.alf/mcp.json`, `~/.alf/mcp-<name>.log` | MCP servers (with secret references) and their logs |
 | `~/.agent_memory/` | memory and skills |
 | `~/.agent_history_pt` | prompt history |
 
@@ -313,9 +619,11 @@ Matching skills are added to the request automatically. Skills contain instructi
 | `alf/memory.py`, `reasoning.py`, `cognition.py` | memory, think/act/reflect, memory commands, terminal UI |
 | `alf/runner.py` | tool-calling loop and delegation |
 | `alf/workdir.py` | project folder for shell commands, honest exit codes |
-| `alf/session.py` | prompt queue, attach, cancel, questions from running tasks |
+| `alf/session.py` | prompt queue, attach, cancel, multi-line keys, `/keys`, questions from running tasks |
 | `alf/models.py` | other models as sub-agents |
 | `alf/plugins.py` | plugins, pip entry points, MCP client |
+| `alf/vault.py` | secret storage, references, redaction before model calls, protected folders, `/vault` |
+| `alf/connectors.py` | external services: policy, OAuth, `connector_call`, audit log, `/connect` |
 | `alf/deps.py`, `preflight.py` | dependencies and pre-flight checks |
 | `alf/ui.py`, `cli.py` | splash, REPL, entry point |
 
@@ -338,10 +646,21 @@ CI runs the tests on Linux and macOS for Python 3.10 to 3.13. Releases are descr
 - **Model ignores tools**: use a model with tool calling and update Ollama; `/doctor` reports whether tool calling works.
 - **`⚠ session: concurrent prompts are disabled`**: `alf/cli.py` has a different prompt function than Alf expects. Update Alf or report the message with your `cli.py`.
 - **A new prompt does nothing while a task runs**: check `/queue`. Prompts are queued; use Ctrl+J or `+ ` to attach one to the running task.
+- **`No module named 'prompt_toolkit'`, or Ctrl+J and Esc+Enter do nothing**: install it in the same virtual environment with `pip install prompt_toolkit`, then restart Alf. `/keys` tells you whether it is available.
+- **Shift+Enter sends the prompt**: your terminal sends the same key as Enter. Set it up as described in [Writing multi-line prompts](#writing-multi-line-prompts), then check with `/keys test` (it should print `escape` and then `c-m`).
 - **Ctrl+Enter acts like Enter**: use Ctrl+J, or map Ctrl+Enter in your terminal to send a line feed.
 - **A plugin shows "not trusted yet"**: review it with `/plugins trust <name>`. The message also appears after you change a plugin's code.
 - **`use gemini ...` asks for a key every time**: the key could not be saved. Check that `~/.alf/settings.json` is writable, or set `GEMINI_API_KEY`.
 - **An MCP server does not start**: run its command in a normal terminal first and check `~/.alf/mcp-<name>.log`.
+- **`no connection 'x' is available to coder`**: the agent is not allowed to use it. Run `/connect grant x coder`.
+- **`'x' is read only`**: allow writes with `/connect policy x ask`.
+- **`path not allowed`**: the path is outside the connection's `--path` prefixes. Run `/connect add` again with the same name and the right prefixes.
+- **`only https is allowed` or `points to a private or local address`**: the service is on your machine or network. Add it with `--local`.
+- **`host not allowed`**: the request tried another host (for example after a redirect). Redirects are not followed; add the host with `--host` if you trust it.
+- **`not authorized yet` or `authorization expired`**: run `/connect oauth <name>`.
+- **Google returns no refresh token**: remove Alf at [myaccount.google.com/permissions](https://myaccount.google.com/permissions), then run `/connect oauth <name>` again.
+- **`the secret for 'x' is missing`**: store it with `/vault set <name>` (the message shows the name).
+- **`... is protected (it may hold credentials)`**: Alf blocks its tools from credential folders on purpose. Keep project files outside them.
 
 ## License
 
