@@ -19,7 +19,7 @@ from .runner import delegate
 from .ui import splash
 from .settings import handle_command as _settings_command, use_model_cli as _settings_use
 import importlib
-for _m in ['deps', 'fs', 'web', 'docs', 'media', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
+for _m in ['deps', 'fs', 'web', 'docs', 'media', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'plugins', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
 
 def doctor():
     r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True)
