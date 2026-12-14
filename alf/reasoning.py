@@ -59,12 +59,19 @@ def _propose_skill(sk):
         MEM_DIR.mkdir(parents=True, exist_ok=True)
         with dec.open("a", encoding="utf-8") as fh: fh.write(name + "\n")
 
+_USER_FACT = re.compile(r"\b(user|i|my|we|our|prefers?|always|never|usually|likes?|dislikes?|wants?|uses?|deploys?|works?)\b", re.I)
+_TASK_WORDS = re.compile(r"\b(script|task|request|this|file|files|code|function|requires?)\b", re.I)
+
+def _is_user_fact(f):
+    f = str(f)
+    return len(f.split()) >= 4 and not f.startswith(("/", "~", "http")) and bool(_USER_FACT.search(f)) and not _TASK_WORDS.search(f)
+
 def _learn(request, plan, out, r):
     _mem_add("episodic", {"id": uuid.uuid4().hex[:6], "ts": _now(), "workspace": str(ROOT), "request": request[:400], "plan": plan["steps"] if plan else [],
                           "outcome": out[:400], "verdict": r["verdict"], "lesson": r["lesson"], "tools": sorted(set(WM.get("tools", [])))[:30],
                           "files": sorted(set(WM.get("files", [])))[:20], "errors": WM.get("errors", [])[-3:], "secs": round(time.time() - WM.get("t0", time.time()), 1)}, 500)
     for f in r["user_facts"]:
-        if r["verdict"] == "ok" and len(str(f).split()) >= 4 and not str(f).startswith(("/", "~", "http")): print("💾 " + _sem_add(f, "user,auto", "auto"))
+        if r["verdict"] == "ok" and _is_user_fact(f): print("💾 " + _sem_add(f, "user,auto", "auto"))
     if r["skill"] and CFG.get("auto_skill", True) and r["verdict"] == "ok" and len(set(WM.get("tools", []))) >= 3: _propose_skill(r["skill"])
 
 

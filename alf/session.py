@@ -54,7 +54,7 @@ def _worker():
                 HISTORY.append({"role": "user", "content": job.text}); out = _tar(ORCH, HISTORY, job.line)
             _say(f"task #{job.id} finished: {_brief(job)}", "bold green"); ui_answer(out)
             if CFG.get("speak"): speak(str(out))
-        except KeyboardInterrupt: _say(f"⏹ task #{job.id} cancelled", "yellow")
+        except KeyboardInterrupt: _repair_history(); _say(f"⏹ task #{job.id} cancelled", "yellow")
         except Exception as e: ui_error(f"task #{job.id}: {type(e).__name__}: {e}")
         finally:
             STATE["job"] = None
@@ -99,7 +99,23 @@ try:
     if hasattr(fs, "ui_input"): fs.ui_input = cognition.ui_input
 except Exception: pass
 runner._thinking = lambda fn, agent: fn()      # a spinner would fight with the prompt that stays open while tasks run
+_orig_ui_tool = runner.ui_tool
 
+
+def _ui_tool(indent, agent, name, args):       # runs right before every tool call: a cancel takes effect between tool calls too
+    if threading.current_thread() is STATE["worker"] and STATE["cancel"].is_set(): raise Cancelled()
+    return _orig_ui_tool(indent, agent, name, args)
+runner.ui_tool = _ui_tool
+
+def _repair_history():
+    """After a cancel in the middle of a step, give every unanswered tool call a result so the conversation stays valid."""
+    for i in range(len(HISTORY) - 1, 0, -1):
+        m = HISTORY[i]
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            answered = {x.get("tool_call_id") for x in HISTORY[i + 1:] if x.get("role") == "tool"}
+            for c in m["tool_calls"]:
+                if c["id"] not in answered: HISTORY.append({"role": "tool", "tool_call_id": c["id"], "content": "cancelled by the user"})
+            return
 
 # ---------------------------------------------------------------- the prompt: Ctrl+J / + attach
 def _install_keys():
@@ -108,7 +124,9 @@ def _install_keys():
         from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
         from prompt_toolkit.keys import Keys
         for seq in ("\x1b[13;5u", "\x1b[27;5;13~"): ANSI_SEQUENCES[seq] = Keys.ControlJ     # Ctrl+Enter, if your terminal reports it
+        for seq in ("\x1b[13;2u", "\x1b[27;2;13~"): ANSI_SEQUENCES[seq] = (Keys.Escape, Keys.ControlM)   # Shift+Enter, if your terminal reports it = Esc, Enter = new line
     except Exception: pass
+    if not cognition._PT and sys.stdin.isatty() and not STATE.get("warned_pt"): STATE["warned_pt"] = True; _say("⚠ " + _NO_PT, "yellow")
     if not (cognition._PT and sys.stdin.isatty()) or UIS.get("session") is not None: return
     kb = cognition.KeyBindings()
     @kb.add("escape", "enter")
@@ -161,8 +179,58 @@ def submit_delegate(name, task):
         name = agent
     return _enqueue(Job("delegate", task, agent=name))
 
+_SETUP = {
+    "iterm": "iTerm2: Settings > Profiles > Keys > Key Mappings > + > press Shift+Return > Action: Send Hex Code > 0x1b 0x0d",
+    "ghostty": "Ghostty: add this line to the config file:   keybind = shift+enter=text:\\x1b\\r",
+    "kitty": "kitty: add this line to kitty.conf:   map shift+enter send_text all \\x1b\\r",
+    "wezterm": 'WezTerm: add to the keys table in wezterm.lua:   { key = "Enter", mods = "SHIFT", action = wezterm.action.SendString("\\x1b\\r") }',
+    "vscode": 'VS Code: add to keybindings.json:   { "key": "shift+enter", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\\u001b\\r" }, "when": "terminalFocus" }',
+    "apple": "Terminal.app cannot remap Shift+Return. Turn on Settings > Profiles > Keyboard > 'Use Option as Meta key', then press Option+Enter for a new line.",
+    "other": "Map Shift+Enter in your terminal so that it sends Esc followed by Enter (bytes 0x1b 0x0d).",
+}
+
+def _terminal():
+    tp, term = os.environ.get("TERM_PROGRAM", ""), os.environ.get("TERM", "")
+    if tp == "iTerm.app": return "iterm"
+    if tp == "Apple_Terminal": return "apple"
+    if tp == "vscode": return "vscode"
+    if tp.lower() == "ghostty" or "ghostty" in term: return "ghostty"
+    if tp == "WezTerm": return "wezterm"
+    if "kitty" in term or os.environ.get("KITTY_WINDOW_ID"): return "kitty"
+    return "other"
+
+_NO_PT = "prompt_toolkit is not installed, so Shift+Enter, Esc+Enter and Ctrl+J are unavailable (the prompt is a plain input line). Install it with:  pip install prompt_toolkit  (inside the same virtual environment), then restart Alf. '+ <text>' still attaches a note to the running task."
+
+def _keys_cmd(arg):
+    if not cognition._PT: print(_NO_PT); return
+    if arg == "test":
+        from prompt_toolkit.application import Application, run_in_terminal
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.layout import Layout
+        from prompt_toolkit.widgets import Label
+        kb = KeyBindings()
+        @kb.add("<any>")
+        def _(event):
+            keys = [k.key for k in event.key_sequence]
+            run_in_terminal(lambda: print(keys, repr([k.data for k in event.key_sequence])))
+            if keys == ["c-d"]: event.app.exit()
+        Application(layout=Layout(Label("Press keys to see what your terminal sends (Ctrl+D quits)")), key_bindings=kb, full_screen=False).run()
+        return
+    print("Keys at the prompt:")
+    print("  Enter                       send the prompt (queued if a task is running)")
+    print("  Esc, then Enter             new line   (also Option+Enter when Option is set to Esc+)")
+    print("  Shift+Enter                 new line   (works once your terminal sends Esc+Enter for it, see below)")
+    print("  Ctrl+J  or  + <text>        attach the text to the running task")
+    print("  pasted multi-line text      stays in one prompt; press Enter to send it")
+    print("\nYour terminal (" + _terminal() + "):")
+    print("  " + _SETUP[_terminal()])
+    print("  Terminals send the same byte for Enter and Shift+Enter unless you map it like this.")
+    print("  /keys test   shows what each key sends, to check the mapping (Ctrl+D quits)")
+COMMANDS["/keys"] = _keys_cmd
+
 EXTRA_HELP = ("\n  Enter while a task runs  queue the prompt; it starts automatically afterwards"
               "\n  Ctrl+J  or  + <text>     attach <text> to the RUNNING task (the orchestrator reads it before its next step)"
+              "\n  Shift+Enter / Esc,Enter  new line in the prompt      /keys  shows how to set up Shift+Enter in your terminal"
               "\n  /queue  /cancel [n|all]  show the queue / stop the running task (or Ctrl+C) / drop queued task n"
               "\n  use <model> to ...       say it in a prompt, e.g. 'use gemini to create ...' (models come from /model)"
               "\n  /plugins  /mcp           plugins and MCP tool servers")
