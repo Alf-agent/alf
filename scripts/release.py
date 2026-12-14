@@ -59,11 +59,13 @@ def main():
     if a.dry_run: print("dry run: nothing was changed"); return
     INIT.write_text(VER.sub(lambda m: f'__version__ = "{new}"', INIT.read_text(encoding="utf-8"), count=1), encoding="utf-8")
     LOG.write_text(LOG.read_text(encoding="utf-8").replace("## [Unreleased]", f"## [Unreleased]\n\n## [{new}] - {datetime.date.today().isoformat()}", 1), encoding="utf-8")
+    run([sys.executable, "scripts/fix_missing_names.py", "--check"])
     if not a.skip_build:
         run(["rm", "-rf", "dist", "build"]); run([sys.executable, "-m", "build"]); run([sys.executable, "-m", "twine", "check", *[str(p.relative_to(ROOT)) for p in sorted((ROOT / "dist").glob("*"))]])
     run(["git", "add", "alf/__init__.py", "CHANGELOG.md"]); run(["git", "commit", "-m", f"Release v{new}"])
     run(["git", "tag", "-a", f"v{new}", "-m", f"Alf {new}"])
     if a.push: run(["git", "push"]); run(["git", "push", "origin", f"v{new}"])
     else: print(f"\ntagged v{new} locally. publish with:  git push && git push origin v{new}")
+    
 
 if __name__ == "__main__": main()

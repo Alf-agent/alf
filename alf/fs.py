@@ -10,6 +10,8 @@ from .core import CFG, ROOT, confirm, safe, tool
 # ---------------------------------------------------------------- filesystem
 @tool("Create or overwrite a text file with full content.", path=("string", "File path"), content=("string", "Full file content"))
 def write_file(path, content):
+    if not str(content).strip() and str(path).replace("\\", "/").rsplit("/", 1).pop() not in ("__init__.py", ".gitkeep", ".keep", "py.typed"):
+        return "ERROR: content is empty. Write the real content of the file (an empty file is only allowed for __init__.py, .gitkeep, .keep and py.typed)."
     f = safe(path); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(content, encoding="utf-8")
     return f"wrote {path} ({len(content)} chars)"
 

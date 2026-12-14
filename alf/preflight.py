@@ -38,10 +38,27 @@ def image_status():
         return True, "reachable"
 
 
+_GEN_EN = (r"(?:generat\w*|creat\w*|mak(?:e|ing)|design\w*|draw\w*|render\w*|paint\w*|produc\w*|illustrat\w*)\s+(?:[\w'-]+\s+){0,3}?"
+           r"(?:images?|pictures?|photos?|artworks?|illustrations?|logos?|posters?|icons?|wallpapers?|banners?|avatars?|mascots?|drawings?|paintings?|sprites?)\b")
+_GEN_FA = (r"(?:تصویر|تصاویر|عکس|لوگو|پوستر|نقاشی|آیکون)\S*\s+(?:\S+\s+){0,4}?(?:بساز|تولید|طراحی|بکش|درست|ایجاد|رسم)"
+           r"|(?:بساز|تولید|طراحی|بکش|درست کن|ایجاد|رسم)\S*\s+(?:\S+\s+){0,3}?(?:تصویر|تصاویر|عکس|لوگو|پوستر|نقاشی|آیکون)")
+_IMG_NOUN = r"\bimages?\b|pictures?|photos?|logo|poster|\bdraw\b|illustrat|animation|\bgif\b|تصویر|عکس|لوگو|پوستر|نقاشی|انیمیشن|گیف"
+_CODE_CTX = (r"\.(?:py|js|ts|sh|rb|go|rs|java|cpp|php)\b|\bscripts?\b|\bcode\b|\bprograms?\b|\bfunctions?\b|\bcli\b|stdin|argv|\bapis?\b|https?://|\burls?\b|"
+             r"scrap|crawl|fetch|download|\brequests?\b|\bjson\b|\bparse|اسکریپت|برنامه|\bکد\b|دانلود|استخراج|بگیر")
+
+
+def _detect(low):
+    """Capabilities a task needs. The image backend is only needed to GENERATE images, not when a program merely fetches or handles them."""
+    caps = [c for c, rx in _NEEDS if c != "image" and re.search(rx, low)]
+    if re.search(_GEN_EN, low) or re.search(_GEN_FA, low) or (re.search(_IMG_NOUN, low) and not re.search(_CODE_CTX, low)):
+        caps.append("image")
+    return caps
+
+
 def preflight(task):
     """Check requirements BEFORE the agents start. Returns '' (nothing needed), a note appended to the task, or None (user cancelled)."""
     low = task.lower()
-    caps = [c for c, rx in _NEEDS if re.search(rx, low)]
+    caps = _detect(low)
     if not caps: return ""
     keys = []
     for c in caps: keys += _CAP_DEPS.get(c, [])

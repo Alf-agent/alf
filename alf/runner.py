@@ -10,9 +10,10 @@ from .memory import _agent_context, _show_thought, _wm_note
 def missing_files(files):
     bad = []
     for f in files:
-        try: p = safe(f); ok = p.is_file() and p.stat().st_size > 0
-        except Exception: ok = False
-        if not ok: bad.append(f)
+        try: p = safe(f); state = "ok" if (p.is_file() and p.stat().st_size > 0) or p.is_dir() else ("empty" if p.is_file() else "missing")
+        except Exception: state = "missing"
+        if state == "empty": bad.append(f + " (exists but is EMPTY: write real content into it)")
+        elif state == "missing": bad.append(f)
     return bad
 
 
@@ -42,7 +43,7 @@ def delegate(agent, task, expected_files=None):
             ui_warn(f"{a.name} failed: missing {missing}")
             return f"FAILED: {a.name} did not create: {', '.join(missing)}. Last errors: {last_errors(msgs)}. Agent said: {out[:400]}"
         ui_warn(f"verification failed, re-running {a.name}: missing {missing}")
-        msgs.append({"role": "user", "content": f"Verification failed: these files do not exist yet: {', '.join(missing)}. "
+        msgs.append({"role": "user", "content": f"Verification failed: these deliverables are missing or empty: {', '.join(missing)}. "
                      f"Last errors: {last_errors(msgs)}. Create them now with your tools; do not just describe them."})
         out = loop(a, msgs, indent="    ")
     ui_sub_done(a.name)
@@ -63,6 +64,13 @@ def finish(status, summary, files=None):
 def short(args):
     return ", ".join(f"{k}=…" if k in ("content", "slides", "rows") else f"{k}={str(v)[:60]!r}" for k, v in args.items())
 
+
+def _repeats(messages):
+    n = 0
+    for m in reversed(messages):
+        if m.get("role") == "user": break
+        if m.get("role") == "tool" and str(m.get("content", "")).startswith("ERROR: this identical call already failed"): n += 1
+    return n
 
 def loop(agent, messages, indent=""):
     tools = [schema(t) for t in agent.tools]
@@ -89,6 +97,7 @@ def loop(agent, messages, indent=""):
                     result = f"ERROR: {agent.name} may only write to: {agent.write_hint or 'its allowed paths'} (got '{args.get('path', '')}'). Use an allowed path."
                 elif (name, json.dumps(args, sort_keys=True)) in failed:
                     result = "ERROR: this identical call already failed; do not repeat it. Change the arguments or stop and report the problem."
+                    if _repeats(messages) >= 2: done = "BLOCKED: stopped because the same failing call (" + name + ") was repeated. Last errors: " + last_errors(messages)
                 else: result = REG[name]["fn"](**args)
             except MissingDependency as e:
                 PENDING.add(e.key); announce_missing(e.key)

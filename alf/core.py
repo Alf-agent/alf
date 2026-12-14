@@ -67,6 +67,7 @@ def as_list(v):
 
 
 def confirm(msg):
+    from .cognition import Panel, Text, UI, _RICH
     from .cognition import _emit, ui_input
     if CFG["yes"]: _emit(("  ✓ auto-approved: ", "grey50"), (str(msg), "grey62")); return True
     if _RICH: UI.print(Panel(Text(str(msg)), title="Allow?", border_style="yellow", expand=False))

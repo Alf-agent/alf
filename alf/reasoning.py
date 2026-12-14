@@ -63,7 +63,8 @@ def _learn(request, plan, out, r):
     _mem_add("episodic", {"id": uuid.uuid4().hex[:6], "ts": _now(), "workspace": str(ROOT), "request": request[:400], "plan": plan["steps"] if plan else [],
                           "outcome": out[:400], "verdict": r["verdict"], "lesson": r["lesson"], "tools": sorted(set(WM.get("tools", [])))[:30],
                           "files": sorted(set(WM.get("files", [])))[:20], "errors": WM.get("errors", [])[-3:], "secs": round(time.time() - WM.get("t0", time.time()), 1)}, 500)
-    for f in r["user_facts"]: print("💾 " + _sem_add(f, "user,auto", "auto"))
+    for f in r["user_facts"]:
+        if r["verdict"] == "ok" and len(str(f).split()) >= 4 and not str(f).startswith(("/", "~", "http")): print("💾 " + _sem_add(f, "user,auto", "auto"))
     if r["skill"] and CFG.get("auto_skill", True) and r["verdict"] == "ok" and len(set(WM.get("tools", []))) >= 3: _propose_skill(r["skill"])
 
 

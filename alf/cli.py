@@ -18,7 +18,8 @@ from .reasoning import think_act_reflect
 from .runner import delegate
 from .ui import splash
 from .settings import handle_command as _settings_command, use_model_cli as _settings_use
-from . import deps, fs, web, docs, media, scene, music, agents, memory, reasoning, cognition, runner, preflight, ui  # noqa: F401  (importing registers the tools)
+import importlib
+for _m in ['deps', 'fs', 'web', 'docs', 'media', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
 
 def doctor():
     r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True)

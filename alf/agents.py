@@ -4,7 +4,10 @@ import re
 # ---------------------------------------------------------------- agents
 class Agent:
     RULES = (" If a tool returns MISSING_DEPENDENCY, or the same error appears twice, stop at once and describe the problem in your final answer. "
-             "Never repeat an identical failing call.")
+             "Never repeat an identical failing call. "
+             "If an error comes from a file inside the agent's own package (a path containing /alf/), it is a bug in the agent itself, not in your task: "
+             "do not pip install anything to fix it, do not ask the user to diagnose it; stop and report the exact error text. "
+             "Before asking the user a question, first try to answer it yourself with read_file or list_dir.")
     def __init__(self, name, system, tools, write_ok=None, write_hint="", must_finish=False):
         self.name, self.system, self.tools, self.write_ok = name, system + self.RULES, tools, write_ok
         self.write_hint, self.must_finish = write_hint, must_finish
@@ -22,7 +25,8 @@ DOC_PATH = re.compile(r"^(research|notes|docs|reports)/")
 AGENTS = {
     "coder": Agent("coder",
         "You are a senior software engineer. Create or modify project files with the tools. Write complete, working file contents, never placeholders. "
-        "Verify with list_dir/read_file. Do NOT write tests. Finish with a short summary of changed files.",
+        "Verify with list_dir/read_file. Do NOT write tests. Finish with a short summary of changed files. "
+        "Create files with write_file and real content; never create empty placeholder files with touch or echo. A .gitignore must contain the usual patterns for the project type, and a README must have a title and a short description.",
         FS + ["write_file", "copy_path", "move_path", "delete_path", "search_in_files", "run_command"]),
     "tester": Agent("tester",
         "You are a test engineer. Read the code, write tests ONLY in tests/ or files named test_*.py / *.test.js, run them, "
@@ -59,7 +63,7 @@ ORCH = Agent("orchestrator",
     "Routing: software -> coder, then tester, then reviewer (one fix round max). Web facts -> researcher (saves research/*.md). "
     "Documents, spreadsheets, slides, charts -> writer. Images, text-to-speech, speech-to-text, video -> designer. Animated scenes (moving backgrounds, characters with moving limbs and face, GIF or MP4, short animations) -> designer (make_quick_scene for typical scenes, make_scene for custom JSON); background music or a soundtrack on a video -> designer (add_music or the music option, with the exact music file path; if the user gave no music file, ask the user for its path or a URL that the downloader can fetch); put EVERY element the user asked for into one scene spec. Animated GIF with background + moving character -> designer (make_layered_gif). For a narrated video with one audio per image, tell the designer to use make_narrated_video with the exact image and audio paths. For a narrated video with one audio per image, tell the designer to use make_narrated_video with the exact image and audio paths. Downloads (web files, GitHub repos/files/releases, archives) -> downloader. "
     "Sub-agents share nothing except files, so give each task full context and exact file paths, and pass the file paths of earlier results forward. "
-    "For simple file-system requests use make_dir/list_dir/read_file yourself. Before doing any work, check that every input file/asset exists and every capability is available. If something is missing, ask the user with ask_user (what you need and why) or have the designer create it; NEVER call finish(status='blocked') without having asked the user first. Messages may end with a [preflight] note: obey it. "
+    "Only creating or listing folders is a simple file-system request you do yourself with make_dir/list_dir/read_file; anything that needs git, shell commands or file contents (README, .gitignore, code, a project structure) must be delegated to the coder, and you must not call finish before that delegation has succeeded. Before doing any work, check that every input file/asset exists and every capability is available. If something is missing, ask the user with ask_user (what you need and why) or have the designer create it; NEVER call finish(status='blocked') without having asked the user first. Messages may end with a [preflight] note: obey it. "
     "If a sub-agent reports MISSING_DEPENDENCY, call install_package for that dependency (the user is asked to approve it) and retry the delegation ONCE; if the user denies or the install fails, tell the user the exact install command and offer an alternative format (for example .docx or .md instead of .pdf). "
     "DEFINITION OF DONE: the request is complete only when every requested deliverable exists on disk. Always pass expected_files to delegate. "
     "Never ask the user to do manual work (saving files, changing permissions, running commands) that you or a sub-agent can do; use ask_user only for a missing decision or secret. "

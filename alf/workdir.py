@@ -1,0 +1,45 @@
+"""Working directory for shell commands: run_command(cwd=...), a default folder per delegated task, and honest exit codes."""
+import os, re, shlex
+from pathlib import Path
+from . import core
+from .agents import ORCH
+from .core import CFG, REG, as_list
+
+def _infer(expected_files):
+    """The folder that contains every expected file (inside the workspace, not the workspace root itself)."""
+    try: paths = [core.safe(p) for p in as_list(expected_files)] if expected_files else []
+    except Exception: return ""
+    if not paths: return ""
+    common = Path(os.path.commonpath([str(p) for p in paths]))
+    if common.is_file(): common = common.parent
+    return str(common) if common != core.ROOT and core.ROOT in common.parents and common.is_dir() else ""
+
+_run = REG["run_command"]["fn"]
+def run_command(command, cwd=""):
+    wd = cwd or CFG.get("workdir") or ""
+    if wd:
+        try: folder = core.safe(wd)
+        except Exception as e: return f"ERROR: cwd {wd!r} is outside the workspace ({e})"
+        if not folder.is_dir(): return f"ERROR: cwd {wd!r} is not a directory"
+        command = f"cd {shlex.quote(str(folder))} && {command}"
+    out = str(_run(command))
+    m = re.match(r"exit=(-?\d+)", out)
+    code = int(m.group(1)) if m else 0
+    CFG["_last_cmd_failed"] = code >= 2 or out.startswith(("ERROR", "timeout", "denied"))
+    return ("ERROR: the command failed. " + out) if code != 0 else out
+REG["run_command"]["fn"] = run_command
+REG["run_command"]["params"] = {**REG["run_command"]["params"], "cwd": ("string", "Folder to run in (inside the workspace). Default: the project folder of the current task, else the workspace root", "opt")}
+
+_delegate = REG["delegate"]["fn"]
+def delegate(agent, task, expected_files=None, workdir=""):
+    previous = CFG.get("workdir", ""); CFG["workdir"] = workdir or _infer(expected_files) or previous; CFG["_last_cmd_failed"] = False
+    try: out = _delegate(agent, task, expected_files)
+    finally: CFG["workdir"] = previous
+    if CFG.get("_last_cmd_failed") and not str(out).startswith(("FAILED", "MISSING_DEPENDENCY")):
+        return "FAILED: the last shell command of this task failed, so the task is not complete. " + str(out)[:400]
+    return out
+REG["delegate"]["fn"] = delegate
+REG["delegate"]["params"] = {**REG["delegate"]["params"], "workdir": ("string", "Project folder (inside the workspace) where shell commands of this task run, for example git commands. Defaults to the folder that contains expected_files", "opt")}
+
+ORCH.system += (" Shell commands run in the workspace root unless a project folder is given: when a task works inside a project folder, pass workdir (and list the files in expected_files) "
+                "and always state the folder in the task text, also for follow-up steps such as git add and git commit.")
