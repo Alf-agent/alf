@@ -1,0 +1,10 @@
+[MAIN]
+fail-under=8
+
+[FORMAT]
+max-line-length=220
+
+[MESSAGES CONTROL]
+disable=missing-module-docstring,missing-function-docstring,missing-class-docstring,
+        line-too-long,multiple-statements,superfluous-parens,
+        unnecessary-lambda-assignment,broad-exception-caught,redefined-builtin
