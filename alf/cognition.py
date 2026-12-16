@@ -172,8 +172,36 @@ try:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.shortcuts import CompleteStyle
     _PT = True
 except ImportError: _PT = False
+
+
+_SLASH_COMMANDS = {
+    "/doctor": "check dependencies and environment",
+    "/help": "show all commands and usage",
+    "/tools": "show available tools per agent",
+    "/install": "install missing dependencies",
+    "/listen": "speak your task (voice input)",
+    "/speak": "toggle reading replies aloud",
+    "/ws": "switch workspace folder",
+    "/model": "list or switch AI models",
+    "/settings": "view or change configuration",
+    "/yes": "toggle auto-approve mode",
+    "/reset": "clear orchestrator context",
+    "/rtl": "Persian/Arabic display mode",
+    "/clear": "clear terminal screen",
+    "/memory": "inspect and manage memory",
+    "/skills": "list or inspect saved skills",
+    "/skill": "create, edit, or toggle skills",
+    "/cog": "toggle think/act/reflect cognition",
+    "/vault": "manage stored secrets",
+    "/cancel": "cancel running or queued tasks",
+    "/queue": "view task queue status",
+    "/keys": "show key bindings",
+    "/exit": "quit Alf",
+}
 
 CFG.setdefault("rtl", "auto")
 
@@ -258,15 +286,61 @@ def ui_input(prompt):
     if _PT and sys.stdin.isatty(): return PromptSession().prompt(prompt)
     return input(prompt)
 
+
+if _PT:
+    class SlashCommandCompleter(Completer):
+        def __init__(self, commands):
+            self.commands = commands
+
+        def get_completions(self, document, complete_event):
+            text = document.text_before_cursor
+            if text.startswith("/") and " " not in text and "\n" not in text:
+                for cmd, desc in self.commands.items():
+                    if cmd.startswith(text):
+                        yield Completion(cmd, start_position=-len(text), display_meta=desc)
+
+    _SLASH_COMPLETER = SlashCommandCompleter(_SLASH_COMMANDS)
+else:
+    SlashCommandCompleter = None
+    _SLASH_COMPLETER = None
+
+
 def ui_prompt():
     if _RICH: UI.print(Rule(style="grey35"))
     if _PT and sys.stdin.isatty():
         if UIS["session"] is None:
             kb = KeyBindings()
+
             @kb.add("escape", "enter")
-            def _newline(event): event.current_buffer.insert_text("\n")
-            UIS["session"] = PromptSession(history=FileHistory(str(Path.home() / ".agent_history_pt")), key_bindings=kb, multiline=False)
-        line = UIS["session"].prompt([("bold fg:ansicyan", "❯ ")], bottom_toolbar=lambda: f" {ROOT.name} · {CFG['model']} · rtl:{_rtl_mode()} · /help ")
+            def _newline(event):
+                event.current_buffer.insert_text("\n")
+
+            @kb.add("tab")
+            def _tab(event):
+                buf = event.current_buffer
+                if buf.complete_state:
+                    buf.complete_next()
+                elif buf.text.startswith("/"):
+                    buf.start_completion(select_first=True)
+                else:
+                    buf.insert_text("    ")
+
+            UIS["session"] = PromptSession(
+                history=FileHistory(str(Path.home() / ".agent_history_pt")),
+                key_bindings=kb,
+                completer=_SLASH_COMPLETER,
+                complete_while_typing=True,
+                complete_style=CompleteStyle.COLUMN,
+                multiline=False,
+            )
+        line = UIS["session"].prompt(
+            [("bold fg:ansicyan", "❯ ")],
+            bottom_toolbar=lambda: f" {ROOT.name} · {CFG['model']} · rtl:{_rtl_mode()} · /help ",
+            completer=_SLASH_COMPLETER,
+            complete_while_typing=True,
+            complete_style=CompleteStyle.MULTI_COLUMN,
+            reserve_space_for_menu=8,
+        )
     else: line = input("❯ ")
     UIS.update(t0=time.time(), tools=0)
     if _rtl_mode() == "shape" and _has_rtl(line): _say(line.strip(), "grey50", 2, "▸ ")
@@ -322,23 +396,6 @@ def _answer_rule(label, col):
     if _RICH: UI.print(Rule(Text(f" {label} ", style=f"bold {col}"), style=col, align="left"))
     else: print(f"-- {label} --")
 
-# def ui_answer(reply):
-#     r = str(reply).strip()
-#     if not r: return                       # a queued prompt returns "" at once: nothing to show yet
-#     ok, blocked = r.startswith("✅"), r.startswith("⛔")
-#     body = r[1:].strip() if ok or blocked else r
-#     files, m = [], re.search(r"\n?Files: (.*)$", body, re.S)
-#     if ok and m: files = [f.strip() for f in m.group(1).split(",") if f.strip()]; body = body[:m.start()].strip()
-#     _emit(("", ""))
-#     chat = not blocked and not files and UIS["tools"] <= 1          # a plain reply, not a finished piece of work
-#     _answer_rule("Alf" if chat else ("Blocked" if blocked else "Done"), "red" if blocked else ("orange3" if chat else "green"))
-#     _markdown(body, bullet="")
-#     if files:
-#         _emit(("  ⎿  ", "grey50"), (f"Files ({len(files)})", "bold"))
-#         for f in files: _emit(("       ", ""), (f, "cyan"))
-#     if UIS["tools"]: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - UIS['t0'])}s · {UIS['tools']} tool call{'s' if UIS['tools'] != 1 else ''}", "grey50"))
-#     _emit(("", ""))
-
 def ui_answer(reply):
     r = str(reply).strip(); ok, blocked = r.startswith("✅"), r.startswith("⛔")
     body = r[1:].strip() if ok or blocked else r
@@ -353,9 +410,11 @@ def ui_answer(reply):
         for f in files: _emit(("       ", ""), (f, "cyan"))
     if UIS["tools"]: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - UIS['t0'])}s · {UIS['tools']} tool call{'s' if UIS['tools'] != 1 else ''}", "grey50"))
     _emit(("", ""))
+
 def _thinking(fn, _agent, _label="is thinking"):
     return fn()
 
 def ui_ack():
     """Printed the moment a prompt is accepted, before any checks or planning, so the user knows the task was received."""
     _emit(("  ✓ ", "bold green"), ("Got it, working on it…", "grey62"))
+
