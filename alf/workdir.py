@@ -1,5 +1,7 @@
 """Working directory for shell commands: run_command(cwd=...), a default folder per delegated task, and honest exit codes."""
-import os, re, shlex
+import os
+import re
+import shlex
 from pathlib import Path
 from . import core
 from .agents import ORCH
@@ -30,14 +32,27 @@ def run_command(command, cwd=""):
 REG["run_command"]["fn"] = run_command
 REG["run_command"]["params"] = {**REG["run_command"]["params"], "cwd": ("string", "Folder to run in (inside the workspace). Default: the project folder of the current task, else the workspace root", "opt")}
 
+def _anchor(files, folder):
+    """Relative deliverables of a task with a project folder live inside that folder."""
+    return [str(Path(f).expanduser()) if Path(f).expanduser().is_absolute() else str(Path(folder) / f) for f in as_list(files)] if files else files
+
 _delegate = REG["delegate"]["fn"]
 def delegate(agent, task, expected_files=None, workdir=""):
     previous = CFG.get("workdir", ""); CFG["workdir"] = workdir or _infer(expected_files) or previous; CFG["_last_cmd_failed"] = False
-    try: out = _delegate(agent, task, expected_files)
+    try:
+        if workdir:
+            try:
+                folder = core.safe(workdir)
+                expected_files = _anchor(expected_files, folder)
+                task += (f"\n\n[PROJECT FOLDER] {folder}\nCreate and edit every file of this task inside this folder, using absolute paths such as {folder}/index.html. "
+                         "Ignore any other project folder that appears in your memory context.")
+            except Exception: pass
+        out = _delegate(agent, task, expected_files)
     finally: CFG["workdir"] = previous
     if CFG.get("_last_cmd_failed") and not str(out).startswith(("FAILED", "MISSING_DEPENDENCY")):
         return "FAILED: the last shell command of this task failed, so the task is not complete. " + str(out)[:400]
     return out
+
 REG["delegate"]["fn"] = delegate
 REG["delegate"]["params"] = {**REG["delegate"]["params"], "workdir": ("string", "Project folder (inside the workspace) where shell commands of this task run, for example git commands. Defaults to the folder that contains expected_files", "opt")}
 

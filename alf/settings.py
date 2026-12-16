@@ -1,12 +1,17 @@
 """Settings: global ~/.alf/settings.json, workspace <workspace>/.alf/settings.json (overrides global), models and tokens."""
-import getpass, json, os, re, shlex, sys
+import getpass
+import json
+import os
+import re
+import shlex
+import sys
 from pathlib import Path
 from . import core
 from .core import CFG, client
 
 SCALARS = {"max_steps": "int", "ctx_chars": "int", "speak": "bool", "cognition": "bool", "auto_skill": "bool"}
 IMAGE_KEYS = {"backend": "image_backend", "url": "image_url", "model": "image_model", "key": "image_key"}
-_BASE, _STATE = {}, {"pinned": None, "warned": set()}
+BASE_SETTINGS, _STATE = {}, {"pinned": None, "warned": set()}
 
 # ---------------------------------------------------------------- files
 def global_dir(): return Path(os.getenv("ALF_HOME", "~/.alf")).expanduser()
@@ -56,18 +61,18 @@ def merged():
     return out
 
 # ---------------------------------------------------------------- applying
-def _is_local(url): return bool(re.match(r"^https?://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|/|$)", str(url)))
+def is_local(url): return bool(re.match(r"^https?://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|/|$)", str(url)))
 def _activate(name, models):
     e = models.get(name) or {}
-    base_url, token = e.get("base_url") or _BASE["base_url"], resolve_secret(e.get("token", ""))
+    base_url, token = e.get("base_url") or BASE_SETTINGS["base_url"], resolve_secret(e.get("token", ""))
     if e.get("_warn"): _warn(f"model {name}: {e['_warn']}")
     if str(e.get("token", "")).startswith("env:") and not token: _warn(f"model {name}: environment variable {str(e['token'])[4:]} is not set")
     CFG["model"], CFG["base_url"], CFG["api_key"] = name, base_url, token
     if hasattr(client, "configure") and (client.base_url, client.api_key) != (base_url, token): client.configure(base_url, token)
 def reload_settings():
     """Recompute CFG: built-in/env defaults < global file < workspace file < /model choice made in this session."""
-    if not _BASE: _BASE.update({"model": CFG["model"], "base_url": CFG["base_url"], **{v: CFG.get(v) for v in IMAGE_KEYS.values()}, **{k: CFG.get(k) for k in SCALARS}})
-    for k, v in _BASE.items(): CFG[k] = v
+    if not BASE_SETTINGS: BASE_SETTINGS.update({"model": CFG["model"], "base_url": CFG["base_url"], **{v: CFG.get(v) for v in IMAGE_KEYS.values()}, **{k: CFG.get(k) for k in SCALARS}})
+    for k, v in BASE_SETTINGS.items(): CFG[k] = v
     s = merged()
     for k, typ in SCALARS.items():
         if k in s:
@@ -76,7 +81,7 @@ def reload_settings():
     img = s.get("image") if isinstance(s.get("image"), dict) else {}
     for k, ck in IMAGE_KEYS.items():
         if k in img: CFG[ck] = resolve_secret(img[k]) if k == "key" else str(img[k])
-    _activate(_STATE["pinned"] or s.get("default_model") or _BASE["model"], s["models"])
+    _activate(_STATE["pinned"] or s.get("default_model") or BASE_SETTINGS["model"], s["models"])
     return s
 
 # ---------------------------------------------------------------- models
@@ -87,10 +92,10 @@ def mask(tok):
     return ("…" + t[-4:]) if len(t) > 8 else "set"
 def _ask_token(name, url):
     if not sys.stdin.isatty(): return None
-    hint = "Enter = none, for a local server" if _is_local(url) else "Enter = none; or env:VARIABLE_NAME"
+    hint = "Enter = none, for a local server" if is_local(url) else "Enter = none; or env:VARIABLE_NAME"
     t = getpass.getpass(f"      token for '{name}' at {url} ({hint}): ").strip()
     return t or "none"
-def _save_model(name, base_url, token, layer):
+def save_model(name, base_url, token, layer):
     data = read_layer(layer)
     if not isinstance(data.get("models"), dict): data["models"] = {}
     m = dict(data["models"].get(name) or {})
@@ -106,89 +111,162 @@ def _check(name):
     print("   ✔ server reachable" + ("" if name in ids else f"; note: '{name}' is not in the server's model list"))
 def switch_model(name, interactive=True):
     s = merged(); models = s["models"]
-    known = name in models or name == _BASE.get("model")
+    known = name in models or name == BASE_SETTINGS.get("model")
     if not known:
         if interactive and sys.stdin.isatty():
             print(f"   '{name}' is a new model: it needs a server URL and a token.")
             url = input(f"      base URL [{CFG['base_url']}]: ").strip() or CFG["base_url"]
             where = (input("      save in: global (g) or this workspace (w)? [g] ").strip().lower() or "g")
-            _save_model(name, url, _ask_token(name, url) or "none", "workspace" if where.startswith("w") else "global")
+            save_model(name, url, _ask_token(name, url) or "none", "workspace" if where.startswith("w") else "global")
         else: print(f"   note: '{name}' is not in the settings; using the current server and token for this session only")
     else:
         e = models.get(name)
-        if e and not e.get("token") and not _is_local(e.get("base_url") or CFG["base_url"]) and interactive and sys.stdin.isatty():
+        if e and not e.get("token") and not is_local(e.get("base_url") or CFG["base_url"]) and interactive and sys.stdin.isatty():
             t = _ask_token(name, e.get("base_url") or CFG["base_url"])
-            if t: _save_model(name, None, t, "workspace" if e.get("_src") == "workspace" else "global")
+            if t: save_model(name, None, t, "workspace" if e.get("_src") == "workspace" else "global")
     _STATE["pinned"] = name; reload_settings()
     print(f"model: {CFG['model']}   server: {CFG['base_url']}   token: {mask(CFG.get('api_key') or 'none')}"); _check(name)
 def use_model_cli(name): switch_model(name, interactive=sys.stdin.isatty())
 
 def _layer_of(args, default="global"): return "workspace" if "--workspace" in args else default
+
+
+def _option(args, flag):
+    if flag not in args: return None
+    return next(iter(args[args.index(flag) + 1:args.index(flag) + 2]), None)
+
+
 def _list_models():
     s = merged(); models = dict(s["models"])
-    if _BASE.get("model") and _BASE["model"] not in models: models[_BASE["model"]] = {"base_url": _BASE["base_url"], "token": "", "_src": "built-in default"}
+    if BASE_SETTINGS.get("model") and BASE_SETTINGS["model"] not in models: models[BASE_SETTINGS["model"]] = {"base_url": BASE_SETTINGS["base_url"], "token": "", "_src": "built-in default"}
     print("models (● = active):")
     for n, e in models.items():
-        print(f"  {'●' if n == CFG['model'] else ' '} {n:<28} {e.get('base_url') or _BASE['base_url']:<36} token: {mask(e.get('token', '')):<22} [{e.get('_src', '?')}]")
+        print(f"  {'●' if n == CFG['model'] else ' '} {n:<28} {e.get('base_url') or BASE_SETTINGS['base_url']:<36} token: {mask(e.get('token', '')):<22} [{e.get('_src', '?')}]")
     try:
         extra = [m.id for m in client.models.list().data if m.id not in models]
         if extra: print("  on the server, not in settings: " + ", ".join(extra[:12]) + (" ..." if len(extra) > 12 else ""))
     except Exception: pass
-    print(f"  default: {s.get('default_model') or _BASE['model']}   files: global {layer_file('global')} ({'found' if layer_file('global').is_file() else 'none'}), "
+    print(f"  default: {s.get('default_model') or BASE_SETTINGS['model']}   files: global {layer_file('global')} ({'found' if layer_file('global').is_file() else 'none'}), "
           f"workspace {layer_file('workspace')} ({'found' if layer_file('workspace').is_file() else 'none'})")
     print("  /model <name> | add <name> [--url U] [--token T|env:VAR] [--workspace] | token <name> [value] | default <name> | remove <name> [--workspace]")
 
 def _model_command(line):
     try: parts = shlex.split(line)
-    except ValueError as e: print("❌", e); return
+    except ValueError as error:
+        print("❌", error)
+        return
     args = parts[2:]; sub = next(iter(parts[1:2]), "")
-    name = next(iter(args[:1]), "")
-    opt = lambda flag: next(iter(args[args.index(flag) + 1:args.index(flag) + 2]), None) if flag in args else None
-    if not sub or sub == "list": return _list_models()
-    if sub == "add":
-        if not name: return print("usage: /model add <name> [--url URL] [--token TOKEN|env:VAR] [--workspace]")
-        url = opt("--url") or CFG["base_url"]; tok = opt("--token"); tok = tok if tok is not None else (_ask_token(name, url) or "none")
-        _save_model(name, url, tok, _layer_of(args)); return switch_model(name, interactive=False)
-    if sub == "token":
-        if not name: return print("usage: /model token <name> [value|env:VAR]")
-        e = merged()["models"].get(name)
-        if not e: return print(f"no such model '{name}'; use /model add")
-        val = next(iter(args[1:2]), None) or _ask_token(name, e.get("base_url") or CFG["base_url"])
-        if val is None: return print("no token given")
-        _save_model(name, None, val, _layer_of(args, "workspace" if e.get("_src") == "workspace" else "global")); reload_settings(); return None
-    if sub == "default":
-        data = read_layer(_layer_of(args)); data["default_model"] = name; write_layer(_layer_of(args), data); return print(f"default model: {name} ({_layer_of(args)})")
-    if sub == "remove":
-        layer = _layer_of(args); data = read_layer(layer)
-        if isinstance(data.get("models"), dict) and data["models"].pop(name, None) is not None: write_layer(layer, data); _STATE["pinned"] = None if _STATE["pinned"] == name else _STATE["pinned"]; reload_settings(); return print(f"removed '{name}' from the {layer} settings")
-        return print(f"'{name}' is not in the {layer} settings")
+    if not sub or sub == "list":
+        _list_models()
+        return
+    handlers = {"add": _add_model, "token": _set_model_token, "default": _set_default_model, "remove": _remove_model}
+    handler = handlers.get(sub)
+    if handler:
+        handler(args)
+        return
     switch_model(sub)           # /model <name>
+
+
+def _add_model(args):
+    name = next(iter(args[:1]), "")
+    if not name:
+        print("usage: /model add <name> [--url URL] [--token TOKEN|env:VAR]")
+        return
+    url = _option(args, "--url") or CFG["base_url"]
+    token = _option(args, "--token")
+    if token is None: token = _ask_token(name, url) or "none"
+    save_model(name, url, token, _layer_of(args))
+    switch_model(name, interactive=False)
+
+
+def _set_model_token(args):
+    name = next(iter(args[:1]), "")
+    if not name:
+        print("usage: /model token <name> [value|env:VAR]")
+        return
+    entry = merged()["models"].get(name)
+    if not entry:
+        print(f"no such model '{name}'; use /model add")
+        return
+    token = next(iter(args[1:2]), None) or _ask_token(name, entry.get("base_url") or CFG["base_url"])
+    if token is None:
+        print("no token given")
+        return
+    default_layer = "workspace" if entry.get("_src") == "workspace" else "global"
+    save_model(name, None, token, _layer_of(args, default_layer))
+    reload_settings()
+
+
+def _set_default_model(args):
+    name = next(iter(args[:1]), "")
+    layer = _layer_of(args)
+    data = read_layer(layer)
+    data["default_model"] = name
+    write_layer(layer, data)
+    print(f"default model: {name} ({layer})")
+
+
+def _remove_model(args):
+    name = next(iter(args[:1]), "")
+    layer = _layer_of(args)
+    data = read_layer(layer)
+    models = data.get("models")
+    if isinstance(models, dict) and models.pop(name, None) is not None:
+        write_layer(layer, data)
+        if _STATE["pinned"] == name: _STATE["pinned"] = None
+        reload_settings()
+        print(f"removed '{name}' from the {layer} settings")
+    else:
+        print(f"'{name}' is not in the {layer} settings")
 
 def _masked(o):
     if isinstance(o, dict): return {k: (mask(v) if k in ("token", "key") else _masked(v)) for k, v in o.items()}
     return o
+
+
+def _show_settings():
+    print(f"global:    {layer_file('global')} ({'found' if layer_file('global').is_file() else 'none'})\nworkspace: {layer_file('workspace')} ({'found' if layer_file('workspace').is_file() else 'none'})  - overrides global")
+    print(json.dumps(_masked(dict(reload_settings().items())), indent=2, ensure_ascii=False))
+
+
+def _update_setting(sub, args, layer):
+    key = next(iter(args[:1]), "")
+    if not key or (sub == "set" and len(args) < 2):
+        print("usage: /settings set <key> <value> [--workspace]   |   /settings unset <key> [--workspace]")
+        return
+    if key.split(".").pop(0) == "models":
+        print("use /model add, /model token and /model remove for models")
+        return
+    data = read_layer(layer); keys = key.split("."); last = keys.pop(); current = data
+    for part in keys:
+        if not isinstance(current.get(part), dict): current[part] = {}
+        current = current[part]
+    if sub == "unset":
+        current.pop(last, None)
+    else:
+        raw = " ".join(args[1:])
+        try: current[last] = json.loads(raw)
+        except Exception: current[last] = raw
+    write_layer(layer, data)
+    reload_settings()
+    print(f"{sub} {key} in the {layer} settings")
+
+
 def _settings_command(line):
     try: parts = shlex.split(line)
-    except ValueError as e: print("❌", e); return
+    except ValueError as error:
+        print("❌", error)
+        return
     sub = next(iter(parts[1:2]), ""); args = parts[2:]; layer = _layer_of(args); args = [a for a in args if a != "--workspace"]
     if sub in ("", "show"):
-        print(f"global:    {layer_file('global')} ({'found' if layer_file('global').is_file() else 'none'})\nworkspace: {layer_file('workspace')} ({'found' if layer_file('workspace').is_file() else 'none'})  - overrides global")
-        return print(json.dumps(_masked({k: v for k, v in reload_settings().items()}), indent=2, ensure_ascii=False))
-    if sub == "reload": reload_settings(); return print("settings reloaded")
+        _show_settings()
+        return
+    if sub == "reload":
+        reload_settings(); print("settings reloaded")
+        return
     if sub in ("set", "unset"):
-        key = next(iter(args[:1]), "")
-        if not key or (sub == "set" and len(args) < 2): return print("usage: /settings set <key> <value> [--workspace]   |   /settings unset <key> [--workspace]")
-        if key.split(".").pop(0) == "models": return print("use /model add, /model token and /model remove for models")
-        data = read_layer(layer); keys = key.split("."); last = keys.pop(); cur = data
-        for k in keys:
-            if not isinstance(cur.get(k), dict): cur[k] = {}
-            cur = cur[k]
-        if sub == "unset": cur.pop(last, None)
-        else:
-            raw = " ".join(args[1:])
-            try: cur[last] = json.loads(raw)
-            except Exception: cur[last] = raw
-        write_layer(layer, data); reload_settings(); return print(f"{sub} {key} in the {layer} settings")
+        _update_setting(sub, args, layer)
+        return
     print("usage: /settings [show|reload]  |  /settings set <key> <value> [--workspace]  |  /settings unset <key> [--workspace]")
 
 def handle_command(line):

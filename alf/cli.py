@@ -1,5 +1,6 @@
 """Command line, REPL, doctor and entry point."""
 import argparse
+import importlib
 import readline
 import shutil
 import subprocess
@@ -7,8 +8,9 @@ import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
 from .agents import AGENTS, ORCH
-from .cognition import _cog_command, ui_answer, ui_banner, ui_error, ui_prompt, ui_warn
+from .cognition import _cog_command, ui_ack, ui_answer, ui_banner, ui_error, ui_prompt, ui_warn
 from .core import set_root, CFG, ROOT, client
 from .deps import DEPS, PENDING, have, install_hint, install_package
 from .fs import _ui_command
@@ -18,14 +20,14 @@ from .reasoning import think_act_reflect
 from .runner import delegate
 from .ui import splash
 from .settings import handle_command as _settings_command, use_model_cli as _settings_use
-import importlib
+
 for _m in ['deps', 'fs', 'web', 'docs', 'media', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'plugins', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
 
 def doctor():
-    r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True)
+    r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True, check=False)
     print("ollama:", (r.stdout + r.stderr).strip() or "not found")
     missing = []
-    for key, (kind, pkg) in DEPS.items():
+    for key, (_, pkg) in DEPS.items():
         ok = have(key); print(f"{pkg:18} {'ok' if ok else 'MISSING -> ' + install_hint(key)}")
         if not ok: missing.append(key)
     for b in ("say", "piper"): print(f"{b:18}", shutil.which(b) or "not found (TTS needs macOS say or piper)")
@@ -33,7 +35,8 @@ def doctor():
     if pips: print("\ninstall all missing Python packages at once:\n  " + " ".join([sys.executable, "-m", "pip", "install", *pips]) + "\n  or inside the agent: /install")
     print("note: STT needs only ONE of mlx-whisper (Apple Silicon) / faster-whisper")
     try:
-        urllib.request.urlopen(CFG["image_url"], timeout=3); print("image backend: reachable", CFG["image_url"])
+        with urllib.request.urlopen(CFG["image_url"], timeout=3):
+            print("image backend: reachable", CFG["image_url"])
     except Exception as e:
         print("image backend: NOT reachable", CFG["image_url"], f"({type(e).__name__})")
     try:
@@ -66,8 +69,67 @@ HELP = """commands:
   /help   /exit"""
 
 
+def _handle_primary_command(line, msgs):
+    if _cog_command(line) or _ui_command(line) or _settings_command(line): return msgs, True
+    if line == "/help": print(HELP); return msgs, True
+    if line == "/splash": splash(); return msgs, True
+    if line == "/doctor": doctor(); return msgs, True
+    if line == "/reset": print("memory cleared"); return msgs[:1], True
+    return msgs, False
+
+
+def _handle_runtime_command(line, msgs):
+    if line == "/yes":
+        CFG["yes"] = not CFG["yes"]; print("auto-approve:", CFG["yes"]); return msgs, True
+    if line.startswith("/install"):
+        names = line.split()[1:] or sorted(PENDING)
+        if not names: print("nothing pending. run /doctor to see what is missing")
+        for name in names: print(install_package(name))
+        return msgs, True
+    if line == "/speak": CFG["speak"] = not CFG["speak"]; print("speak replies:", CFG["speak"]); return msgs, True
+    if line == "/tools":
+        for agent in [ORCH, *AGENTS.values()]: print(f"{agent.name:12} {', '.join(agent.tools)}")
+        return msgs, True
+    return _handle_workspace_command(line, msgs)
+
+
+def _handle_workspace_command(line, msgs):
+    if line.startswith("/model "):
+        CFG["model"] = line.split(None, 1)[1]; print("model:", CFG["model"]); return msgs, True
+    if line.startswith("/ws "):
+        set_root(Path(line.split(None, 1)[1]).expanduser().resolve())
+        ROOT.mkdir(parents=True, exist_ok=True); print("workspace:", ROOT); return msgs, True
+    return msgs, False
+
+
+def _handle_command(line, msgs):
+    for handler in (_handle_primary_command, _handle_runtime_command):
+        msgs, handled = handler(line, msgs)
+        if handled: return msgs, True
+    return msgs, False
+
+
+def _run_task(line, msgs):
+    if line.startswith("@"):
+        ui_ack(); name, _, task = line[1:].partition(" "); ui_answer(delegate(name, task))
+        return msgs
+    ui_ack(); note = preflight(line)
+    if note is None: print("cancelled\n"); return msgs
+    msgs.append({"role": "user", "content": line + note})
+    reply = think_act_reflect(ORCH, msgs, line); ui_answer(reply)
+    if CFG["speak"]: speak(reply)
+    return msgs
+
+
+def _listen_command(line):
+    if line.split()[0] != "/listen": return line
+    parts = line.split()
+    heard = listen(int(parts[1]) if len(parts) > 1 else 8)
+    print("🎙️  heard:", heard)
+    return heard
+
+
 def repl():
-    global ROOT
     splash()
     hist = Path.home() / ".agent_history"
     try: readline.read_history_file(hist)
@@ -79,36 +141,11 @@ def repl():
         except (EOFError, KeyboardInterrupt): print(); break
         if not line: continue
         try:
-            if line.split()[0] == "/listen":
-                parts = line.split(); line = listen(int(parts[1]) if len(parts) > 1 else 8)
-                print("🎙️  heard:", line)
-                if not line: continue
+            line = _listen_command(line)
+            if not line: continue
             if line in ("/exit", "/quit", "exit"): break
-            elif _cog_command(line): pass
-            elif _ui_command(line): pass
-            elif _settings_command(line): pass
-            elif line == "/help": print(HELP)
-            elif line == "/splash": splash()
-            elif line == "/doctor": doctor()
-            elif line == "/reset": msgs = msgs[:1]; print("memory cleared")
-            elif line == "/yes": CFG["yes"] = not CFG["yes"]; print("auto-approve:", CFG["yes"])
-            elif line.startswith("/install"):
-                names = line.split()[1:] or sorted(PENDING)
-                if not names: print("nothing pending. run /doctor to see what is missing")
-                for n in names: print(install_package(n))
-            elif line == "/speak": CFG["speak"] = not CFG["speak"]; print("speak replies:", CFG["speak"])
-            elif line == "/tools":
-                for a in [ORCH, *AGENTS.values()]: print(f"{a.name:12} {', '.join(a.tools)}")
-            elif line.startswith("/model "): CFG["model"] = line.split(None, 1)[1]; print("model:", CFG["model"])
-            elif line.startswith("/ws "):
-                set_root(Path(line.split(None, 1)[1]).expanduser().resolve()); ROOT.mkdir(parents=True, exist_ok=True); print("workspace:", ROOT)
-            elif line.startswith("@"):
-                name, _, task = line[1:].partition(" "); ui_answer(delegate(name, task))
-            else:
-                note = preflight(line)
-                if note is None: print("cancelled\n"); continue
-                msgs.append({"role": "user", "content": line + note}); reply = think_act_reflect(ORCH, msgs, line); ui_answer(reply)
-                if CFG["speak"]: speak(reply)
+            msgs, handled = _handle_command(line, msgs)
+            if not handled: msgs = _run_task(line, msgs)
         except KeyboardInterrupt: ui_warn("interrupted")
         except Exception as e: ui_error(e)
     try: readline.write_history_file(hist)

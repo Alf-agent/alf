@@ -1,9 +1,13 @@
 """Shared state: config, LLM client, workspace root, tool registry."""
+import faulthandler
 import json
 import os
 import sys
-from openai import OpenAI
+import threading
+import time
 from pathlib import Path
+
+from openai import OpenAI
 
 CFG = {
     "base_url": os.getenv("AGENT_BASE_URL", "http://localhost:11434/v1"),
@@ -17,12 +21,52 @@ CFG = {
     "image_key": os.getenv("IMAGE_API_KEY", "none"),
 }
 
+_STACK = []
+def _stack_dumps():
+    """With ALF_TRACE=1, write the stack of every thread to ~/.alf/stack.log every ALF_STACK_EVERY seconds (default 20): shows where Alf is stuck."""
+    if _STACK or os.getenv("ALF_TRACE") != "1": return
+    (Path.home() / ".alf").mkdir(parents=True, exist_ok=True)
+    # faulthandler needs this file to stay open for the process lifetime.
+    _STACK.append(open(Path.home() / ".alf" / "stack.log", "a", encoding="utf-8"))  # pylint: disable=consider-using-with
+    faulthandler.dump_traceback_later(int(os.getenv("ALF_STACK_EVERY", "20")), repeat=True, file=_STACK[0])
+
+def _trace(c):
+    """ALF_TRACE=1 logs every model call (start, duration, sizes, reasoning size) to ~/.alf/trace.log. It changes nothing else."""
+    _stack_dumps()
+    if os.getenv("ALF_TRACE") != "1": return
+    create, log = c.chat.completions.create, Path.home() / ".alf" / "trace.log"
+    def put(line):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a", encoding="utf-8") as f: f.write(line + "\n")
+    def wrapped(*a, **kw):
+        t0, m = time.time(), kw.get("messages") or []
+        info = (f"{time.strftime('%H:%M:%S')} {threading.current_thread().name} model={kw.get('model')} tools={'yes' if kw.get('tools') else 'no'} "
+                f"msgs={len(m)} prompt_chars={sum(len(str(x.get('content', ''))) for x in m)}")
+        put(info + " START")
+        res = "ERROR"
+        try:
+            r = create(*a, **kw)
+            try:
+                msg = r.choices[0].message; content = msg.content or ""
+                think = getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None) or ""
+                res = f"ok reply_chars={len(content)} reasoning_chars={len(think)} think_tag_in_reply={'<think>' in content} tool_calls={len(msg.tool_calls or [])}"
+            except Exception: res = "ok (stream or unknown shape)"
+            return r
+        except BaseException as e:
+            res = f"ERROR {type(e).__name__}: {str(e)[:150]}"; raise
+        finally: put(f"{info} END took={time.time() - t0:.1f}s {res}")
+    c.chat.completions.create = wrapped
+
 class _Client:
     """Proxy so every module keeps using `client` while /model can swap the real connection."""
     def __init__(self, base_url, api_key): self.configure(base_url, api_key)
+
     def configure(self, base_url, api_key):
         self._c = OpenAI(base_url=base_url, api_key=api_key or "local"); self.base_url, self.api_key = base_url, api_key
+        _trace(self._c)
+
     def __getattr__(self, name): return getattr(self.__dict__["_c"], name)
+
 client = _Client(CFG["base_url"], "")
 
 ROOT = Path.cwd().resolve()
@@ -55,9 +99,9 @@ def safe(p):
     return full
 
 
-def confirm(msg):
-    print(f"      {msg}")
-    return CFG["yes"] or input("      allow? [y/N] ").strip().lower() == "y"
+# def confirm(msg):
+#     print(f"      {msg}")
+#     return CFG["yes"] or input("      allow? [y/N] ").strip().lower() == "y"
 
 
 def as_list(v):
@@ -67,8 +111,8 @@ def as_list(v):
 
 
 def confirm(msg):
-    from .cognition import Panel, Text, UI, _RICH
-    from .cognition import _emit, ui_input
+    # These imports stay lazy to avoid core <-> cognition initialization cycles.
+    from .cognition import Panel, Text, UI, _RICH, _emit, ui_input  # pylint: disable=import-outside-toplevel
     if CFG["yes"]: _emit(("  ✓ auto-approved: ", "grey50"), (str(msg), "grey62")); return True
     if _RICH: UI.print(Panel(Text(str(msg)), title="Allow?", border_style="yellow", expand=False))
     else: print("      " + str(msg))
@@ -76,13 +120,13 @@ def confirm(msg):
 
 def set_root(path):
     """Change the workspace root everywhere (every module keeps its own copy of ROOT)."""
-    global ROOT
+    global ROOT  # pylint: disable=global-statement
     ROOT = Path(path).expanduser().resolve(); ROOT.mkdir(parents=True, exist_ok=True)
     prefix = __name__.rsplit(".", 1).pop(0) + "."
     for name, mod in list(sys.modules.items()):
         if name.startswith(prefix) and hasattr(mod, "ROOT"): mod.ROOT = ROOT
     try:
-        from .settings import reload_settings; reload_settings()
+        from .settings import reload_settings  # pylint: disable=import-outside-toplevel
+        reload_settings()
     except ImportError: pass
     return ROOT
-

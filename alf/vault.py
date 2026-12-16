@@ -2,11 +2,14 @@
 import getpass
 import json
 import os
-import re
 import threading
 from pathlib import Path
 from . import core, models, runner, settings
-from .core import CFG
+
+try:
+    import keyring
+except ImportError:  # pragma: no cover
+    keyring = None
 
 HOME = settings.global_dir()
 FILE = HOME / "vault.json"
@@ -19,11 +22,13 @@ REF_PREFIXES = ("env:", "vault:", "keychain:")
 
 # ---------------------------------------------------------------- storage
 def _keyring():
+    if keyring is None:
+        return None
     try:
-        import keyring
         name = (type(keyring.get_keyring()).__module__ + type(keyring.get_keyring()).__name__).lower()
         return None if "fail" in name or "null" in name else keyring
-    except Exception: return None
+    except Exception:
+        return None
 
 def _read():
     try: return json.loads(FILE.read_text(encoding="utf-8"))
@@ -93,7 +98,7 @@ settings.mask = _mask
 def known_values():
     vals = set(_transient)
     try:
-        d = _read(); kr = _keyring()
+        d = _read()
         for n in d.get("names", []):
             v = get_secret(n)
             if v: vals.add(v)
@@ -111,7 +116,7 @@ def redact(text, values=None):
     for v in sorted(values if values is not None else known_values(), key=len, reverse=True): s = s.replace(v, "[REDACTED]")
     return s
 
-def _scrub(agent, kw):
+def _scrub(_agent, kw):
     """Runs before every model call (local or cloud): no stored secret can be in what the model receives."""
     vals = known_values()
     if not vals: return
@@ -159,14 +164,14 @@ runner.ui_tool = _ui_tool
 
 
 # ---------------------------------------------------------------- /vault
-def _secret_prompt(prompt):
+def secret_prompt(prompt):
     try: return getpass.getpass(prompt).strip()
     except Exception: return input(prompt).strip()
 
 def _vault_cmd(arg):
     sub, _, name = arg.partition(" "); name = name.strip()
     if sub == "set" and name:
-        v = _secret_prompt(f"   value for '{name}' (hidden): ")
+        v = secret_prompt(f"   value for '{name}' (hidden): ")
         if v: set_secret(name, v); print(f"   saved '{name}' in the {backend()}. Use it as  vault:{name}")
         else: print("   nothing saved")
     elif sub == "remove" and name: delete_secret(name); print("removed", name)

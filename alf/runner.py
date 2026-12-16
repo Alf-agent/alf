@@ -5,7 +5,18 @@ from .agents import AGENTS
 from .cognition import _thinking, ui_result, ui_sub_done, ui_sub_start, ui_tool, ui_warn
 from .core import CFG, REG, as_list, client, safe, schema, tool
 from .deps import MissingDependency, PENDING, announce_missing, install_hint
-from .memory import _agent_context, _show_thought, _wm_note
+from .memory import WM, _agent_context, _show_thought, _wm_note
+
+_WHOLE_PAGE = re.compile(r"landing page|website|web ?page|single-?page|dashboard|portfolio|\bhero\b|navigation bar|features grid|self-contained|html\W{0,3}css|interactive", re.I)
+_MIN_CHARS = {".html": 4000, ".htm": 4000, ".css": 1200, ".js": 1200}   # only enforced when the task asks for a whole page or site
+EXPECT_BIG = set()
+
+def _stub(p):
+    """Size of a deliverable that a whole-page task asked for but that is still a stub, else 0."""
+    lo = _MIN_CHARS.get(p.suffix.lower())
+    if not lo or str(p) not in EXPECT_BIG or not p.is_file(): return 0
+    n = len(p.read_text(errors="ignore"))
+    return n if n < lo else 0
 
 def missing_files(files):
     bad = []
@@ -14,6 +25,7 @@ def missing_files(files):
         except Exception: state = "missing"
         if state == "empty": bad.append(f + " (exists but is EMPTY: write real content into it)")
         elif state == "missing": bad.append(f)
+        elif _stub(p): bad.append(f"{f} (only {_stub(p)} characters: this is a stub. Rewrite it COMPLETE, with every section, style and script the task asked for)")
     return bad
 
 
@@ -31,6 +43,10 @@ def delegate(agent, task, expected_files=None):
     a = AGENTS.get(agent)
     if not a: return f"unknown agent '{agent}'. use: {', '.join(AGENTS)}"
     files = as_list(expected_files) if expected_files else []
+    if _WHOLE_PAGE.search(task + " " + str(WM.get("goal", ""))):
+        for f in files:
+            try: EXPECT_BIG.add(str(safe(f)))
+            except Exception: pass
     ui_sub_start(a.name, task)
     msgs = [{"role": "system", "content": a.system}, {"role": "user", "content": task + _agent_context(task, a.name)}]
     out = loop(a, msgs, indent="    ")
@@ -48,7 +64,6 @@ def delegate(agent, task, expected_files=None):
         out = loop(a, msgs, indent="    ")
     ui_sub_done(a.name)
     return (f"OK: verified {', '.join(files)}\n" if files else "") + out
-
 
 @tool("Finish the task. Call it only after the deliverables exist. status 'done' checks that every listed file exists and is non-empty; "
       "status 'blocked' reports the exact blocker and what the user must do.",
@@ -72,12 +87,53 @@ def _repeats(messages):
         if m.get("role") == "tool" and str(m.get("content", "")).startswith("ERROR: this identical call already failed"): n += 1
     return n
 
+
+def _execute_tool(agent, call, messages, failed, indent):
+    name, args, blocked = call.function.name, {}, None
+    try:
+        args = json.loads(call.function.arguments or "{}")
+        ui_tool(indent, agent, name, args)
+        if name not in agent.tools:
+            result = f"ERROR: tool {name} not allowed for {agent.name}"
+        elif name == "write_file" and agent.write_ok and not agent.write_ok(args.get("path", "")):
+            result = f"ERROR: {agent.name} may only write to: {agent.write_hint or 'its allowed paths'} (got '{args.get('path', '')}'). Use an allowed path."
+        elif (name, json.dumps(args, sort_keys=True)) in failed:
+            result = "ERROR: this identical call already failed; do not repeat it. Change the arguments or stop and report the problem."
+            if _repeats(messages) >= 2:
+                blocked = "BLOCKED: stopped because the same failing call (" + name + ") was repeated. Last errors: " + last_errors(messages)
+        else:
+            result = REG[name]["fn"](**args)
+    except MissingDependency as error:
+        PENDING.add(error.key); announce_missing(error.key)
+        result = (f"MISSING_DEPENDENCY: '{error.key}' is not installed. Not retryable. Stop using this tool. "
+                  f"Report to your caller that the user must install it with: {install_hint(error.key)}")
+    except Exception as error:
+        result = f"ERROR: {type(error).__name__}: {error}"
+    if str(result).startswith(("ERROR", "MISSING_DEPENDENCY")):
+        failed.add((name, json.dumps(args, sort_keys=True)))
+    ui_result(indent, name, result)
+    messages.append({"role": "tool", "tool_call_id": call.id, "content": str(result)[:6000]})
+    _wm_note(agent.name, name, args, result)
+    return name, result, blocked
+
+
+def _finished_output(done, user_facing, said):
+    out = done.replace("DONE: ", "✅ ", 1).replace("BLOCKED: ", "⛔ ", 1)
+    if user_facing and out.startswith("✅"):
+        match = re.search(r"\nFiles: .*$", out, re.S)
+        out = "✅ " + said + (match.group(0) if match else "")
+    return out
+
+
 def loop(agent, messages, indent=""):
     tools = [schema(t) for t in agent.tools]
     failed, nudges, done = set(), 0, None
     for _ in range(CFG["max_steps"]):
         msg = _thinking(lambda: next(iter(client.chat.completions.create(model=CFG["model"], messages=messages, tools=tools, temperature=0.1).choices)).message, agent)
-        messages.append(msg.model_dump(exclude_none=True)); _show_thought(msg, agent, indent)
+        messages.append(msg.model_dump(exclude_none=True))
+        said = re.sub(r"<think>.*?</think>", "", msg.content or "", flags=re.S).strip()
+        user_facing = agent.name == "orchestrator" and len(said) >= 20 and any(c.function.name == "finish" for c in msg.tool_calls or [])
+        if not user_facing: _show_thought(msg, agent, indent)       # text written next to finish() is the answer itself, not a thought
         if not msg.tool_calls:
             text = re.sub(r"<think>.*?</think>", "", msg.content or "", flags=re.S).strip()
             if agent.must_finish and nudges < 2:
@@ -87,27 +143,10 @@ def loop(agent, messages, indent=""):
                                  "If you are truly blocked, use status 'blocked' with the exact action the user must take."})
                 continue
             return text
-        for c in msg.tool_calls:
-            name, args = c.function.name, {}
-            try:
-                args = json.loads(c.function.arguments or "{}")
-                ui_tool(indent, agent, name, args)
-                if name not in agent.tools: result = f"ERROR: tool {name} not allowed for {agent.name}"
-                elif name == "write_file" and agent.write_ok and not agent.write_ok(args.get("path", "")):
-                    result = f"ERROR: {agent.name} may only write to: {agent.write_hint or 'its allowed paths'} (got '{args.get('path', '')}'). Use an allowed path."
-                elif (name, json.dumps(args, sort_keys=True)) in failed:
-                    result = "ERROR: this identical call already failed; do not repeat it. Change the arguments or stop and report the problem."
-                    if _repeats(messages) >= 2: done = "BLOCKED: stopped because the same failing call (" + name + ") was repeated. Last errors: " + last_errors(messages)
-                else: result = REG[name]["fn"](**args)
-            except MissingDependency as e:
-                PENDING.add(e.key); announce_missing(e.key)
-                result = (f"MISSING_DEPENDENCY: '{e.key}' is not installed. Not retryable. Stop using this tool. "
-                          f"Report to your caller that the user must install it with: {install_hint(e.key)}")
-            except Exception as e:
-                result = f"ERROR: {type(e).__name__}: {e}"
-            if str(result).startswith(("ERROR", "MISSING_DEPENDENCY")): failed.add((name, json.dumps(args, sort_keys=True)))
-            ui_result(indent, name, result)
-            messages.append({"role": "tool", "tool_call_id": c.id, "content": str(result)[:6000]}); _wm_note(agent.name, name, args, result)
+        for call in msg.tool_calls:
+            name, result, blocked = _execute_tool(agent, call, messages, failed, indent)
+            if blocked: done = blocked
             if name == "finish" and str(result).startswith(("DONE", "BLOCKED")): done = str(result)
-        if done: return done.replace("DONE: ", "✅ ", 1).replace("BLOCKED: ", "⛔ ", 1)
+        if done:
+            return _finished_output(done, user_facing, said)
     return "stopped: max steps reached"

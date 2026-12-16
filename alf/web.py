@@ -12,6 +12,7 @@ import zipfile
 from .core import safe, tool
 from .deps import need
 
+
 # ---------------------------------------------------------------- web
 def check_url(url):
     u = urllib.parse.urlparse(url)
@@ -29,13 +30,52 @@ def http_get(url, limit=50_000_000, strict=False):
         if strict and len(data) > limit: raise ValueError(f"file larger than {limit // 1_000_000} MB limit")
         return data[:limit], r.headers.get("Content-Type", "")
 
+@tool("Search the web using DuckDuckGo, Bing, Google, or other engines. Returns title, URL and snippet.",
+      query=("string", "Search query"),
+      engine=("string", "Search engine: 'duckduckgo' (default), 'bing', 'google', or 'scholar'", False),
+      max_results=("integer", "1-10", False))
+def web_search(query, engine="duckduckgo", max_results=5):
+    eng = (engine or "duckduckgo").strip().lower()
+    num = int(max_results)
+    if any(k in eng for k in ("duck", "ddg")): return _search_duckduckgo(query, num)
+    if "bing" in eng: return _search_bing(query, num)
+    if any(k in eng for k in ("google", "scholar")):
+        return f"To search Google/Scholar directly, use fetch_url with 'https://scholar.google.com/scholar?q={urllib.parse.quote_plus(query)}' or default to duckduckgo."
+    return _search_duckduckgo(query, num)
 
-@tool("Search the web (DuckDuckGo, no API key). Returns title, URL and snippet.", query=("string", "Search query"), max_results=("integer", "1-10", False))
-def web_search(query, max_results=5):
-    need("ddgs"); from ddgs import DDGS
-    with DDGS() as d: res = list(d.text(query, max_results=int(max_results)))
-    return "\n\n".join(f"{i}. {r.get('title')}\n   {r.get('href')}\n   {r.get('body')}" for i, r in enumerate(res, 1)) or "no results"
 
+def _search_duckduckgo(query, num):
+    try:
+        need("ddgs")
+        from ddgs import DDGS  # pylint: disable=import-error,import-outside-toplevel
+        with DDGS() as search:
+            results = list(search.text(query, max_results=num))
+        formatted = []
+        for index, result in enumerate(results, 1):
+            href = result.get("href") or ""
+            if href.startswith("/"): href = urllib.parse.urljoin("https://duckduckgo.com", href)
+            formatted.append(f"{index}. {result.get('title')}\n   {href}\n   {result.get('body')}")
+        return "\n\n".join(formatted) or "no results"
+    except Exception as error:
+        return f"DuckDuckGo search error: {error}"
+
+
+def _search_bing(query, num):
+    try:
+        from bs4 import BeautifulSoup  # pylint: disable=import-outside-toplevel
+        encoded_query = urllib.parse.quote_plus(query)
+        raw, _ = http_get(f"https://www.bing.com/search?q={encoded_query}", limit=1_000_000)
+        soup = BeautifulSoup(raw.decode("utf-8", errors="replace"), "html.parser")
+        results = []
+        for item in soup.select("li.b_algo")[:num]:
+            title_elem = item.select_one("h2 a")
+            snippet_elem = item.select_one(".b_caption p, .b_snippet")
+            if title_elem and title_elem.get("href"):
+                snippet = snippet_elem.get_text(strip=True) if snippet_elem else ""
+                results.append(f"{len(results)+1}. {title_elem.get_text(strip=True)}\n   {title_elem['href']}\n   {snippet}")
+        return "\n\n".join(results) or "no results"
+    except Exception as error:
+        return f"Bing search error: {error}"
 
 @tool("Download a web page and return its readable text.", url=("string", "http(s) URL"), max_chars=("integer", "default 8000", False))
 def fetch_url(url, max_chars=8000):
@@ -43,7 +83,7 @@ def fetch_url(url, max_chars=8000):
     text = raw.decode("utf-8", errors="replace")
     if "html" in ctype or text.lstrip().startswith("<"):
         try:
-            from bs4 import BeautifulSoup
+            from bs4 import BeautifulSoup  # pylint: disable=import-outside-toplevel
             s = BeautifulSoup(text, "html.parser")
             for t in s(["script", "style", "nav", "footer", "noscript"]): t.decompose()
             text = s.get_text("\n")
@@ -88,7 +128,7 @@ def github_clone(repo, dest, ref=""):
     name, d = parse_repo(repo), safe(dest)
     if d.exists() and any(d.iterdir()): return f"ERROR: {dest} already exists and is not empty"
     cmd = ["git", "clone", "--depth", "1"] + (["--branch", ref] if ref else []) + [f"https://github.com/{name}.git", str(d)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=False)
     return f"cloned {name} -> {dest}" if r.returncode == 0 else f"ERROR: git: {r.stderr[-600:]}"
 
 

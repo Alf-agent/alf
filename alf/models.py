@@ -41,7 +41,8 @@ def local_ids():
 
 
 # ---------------------------------------------------------------- providers and routing
-class Provider:
+class Provider:  # pylint: disable=too-few-public-methods
+    """Configuration holder for one model provider."""
     def __init__(self, name, base_url, model, key):
         self.name, self.model, self.base_url = name, model, base_url
         self.client = OpenAI(base_url=base_url, api_key=key or "none", timeout=300, max_retries=1)
@@ -53,7 +54,7 @@ def current_agent():
     s = getattr(_tls, "stack", None)
     return s[-1] if s else None
 
-class _Completions:
+class _Completions:  # pylint: disable=too-few-public-methods
     def __init__(self, base): self._base = base
     def create(self, **kw):
         agent = current_agent()
@@ -65,10 +66,10 @@ class _Completions:
         except Exception as e:
             raise RuntimeError(f"{prov.name} ({prov.model}) request failed: {type(e).__name__}: {str(e)[:300]}. If the token is wrong run: /model token {prov.model}") from None
 
-class _Chat:
+class _Chat:  # pylint: disable=too-few-public-methods
     def __init__(self, base): self.completions = _Completions(base)
 
-class ClientProxy:
+class ClientProxy:  # pylint: disable=too-few-public-methods
     def __init__(self, base): self._base, self.chat = base, _Chat(base)
     def __getattr__(self, k): return getattr(self._base, k)
 
@@ -120,18 +121,28 @@ def _known():
         if len(family) >= 4: known.setdefault(family, n)
     return known
 
-def mention(line):
-    """Return the provider or model name the user asked for, or None. The model that runs the orchestrator itself is ignored."""
+_PRODUCT = r"(?:fonts?|drive|docs?|sheets?|slides|cloud|maps?|analytics|calendar|chrome|workspace|accounts?|search|translate|forms?|meet|colab|firebase|play|pay|ads|tag manager)"   # "using Google Fonts" is not a model
+
+def mention_info(line):
+    """(provider or model name, the text that matched, matched through an alias like 'google'?) or None. The model that runs the orchestrator itself is ignored."""
     low = line.lower()
-    def hit(tok): return re.search(rf"{_VERB}{re.escape(tok)}(?![\w.-])", low) or re.search(rf"(?:^|[\n.;]\s*){re.escape(tok)}\s*[,:]", low)
+    def hit(tok): return re.search(rf"{_VERB}{re.escape(tok)}(?![\w.-])(?!\s+{_PRODUCT}\b)", low) or re.search(rf"(?:^|[\n.;]\s*){re.escape(tok)}\s*[,:]", low)
     known = _known()
     for tok in sorted(known, key=len, reverse=True):
-        if known[tok] != CFG["model"] and hit(tok): return known[tok]
+        if known[tok] != CFG["model"]:
+            m = hit(tok)
+            if m: return known[tok], m.group(0).strip(" \n.;"), tok in ALIASES
     for mid in local_ids():
         if mid == CFG["model"]: continue
-        for tok in {mid.lower(), mid.lower().split(":")[0]}:
-            if len(tok) >= 4 and hit(tok): return mid
+        for tok in (mid.lower(), mid.lower().split(":")[0]):
+            if len(tok) >= 4:
+                m = hit(tok)
+                if m: return mid, m.group(0).strip(" \n.;"), False
     return None
+
+def mention(line):
+    info = mention_info(line)
+    return info[0] if info else None
 
 
 # ---------------------------------------------------------------- setting a provider up (the first time)
@@ -165,15 +176,15 @@ def setup_provider(provider):
             if env: env = ""
             if attempt == 2: return False
     model = choose_model(ids, p["prefer"])
-    settings._save_model(model, p["base_url"], f"env:{env}" if env else key, "global")
+    settings.save_model(model, p["base_url"], f"env:{env}" if env else key, "global")
     return True
 
 
 # ---------------------------------------------------------------- turning a name into a usable sub-agent
 def _register_entry(model, entry, agent_name):
-    base = entry.get("base_url") or settings._BASE.get("base_url") or CFG["base_url"]
+    base = entry.get("base_url") or settings.BASE_SETTINGS.get("base_url") or CFG["base_url"]
     key = settings.resolve_secret(entry.get("token", ""))
-    if key in ("", "none") and not settings._is_local(base):
+    if key in ("", "none") and not settings.is_local(base):
         print(f"⚠ no token for '{model}'. Set it with: /model token {model}"); return None
     a = AGENTS.get(agent_name)
     if a is None or getattr(a, "llm", None) is None or a.llm.model != model:
@@ -195,16 +206,21 @@ def ensure(name):
         return _register_entry(best, configured()[best], name)
     if name in models: return _register_entry(name, models[name], re.sub(r"\W+", "_", name).strip("_"))
     if name in local_ids():                       # a model that the current server already serves
-        return _register_entry(name, {"base_url": settings._BASE.get("base_url") or CFG["base_url"], "token": CFG.get("api_key") or "none"}, re.sub(r"\W+", "_", name).strip("_"))
+        return _register_entry(name, {"base_url": settings.BASE_SETTINGS.get("base_url") or CFG["base_url"], "token": CFG.get("api_key") or "none"}, re.sub(r"\W+", "_", name).strip("_"))
     print(f"⚠ model '{name}' is not defined. Add it with: /model add {name} --url <base_url> --token <token|env:VAR>")
     return None
 
 def prepare(line):
     """Called for every prompt. Returns '' (no model mentioned), a routing note for the orchestrator, or None (cancelled)."""
-    name = mention(line)
-    if not name: return ""
+    info = mention_info(line)
+    if not info: return ""
+    name, phrase, via_alias = info
+    if via_alias and input(f"   you wrote '{phrase}'. Use the model '{name}' as a sub-agent for this task? (no = stay with the current model) [y/N] ").strip().lower() not in ("y", "yes"): return ""
     agent = ensure(name)
     if not agent:
         return None if _yn("continue with the default local model instead?") is False else ""
-    return (f"\n\n[routing] The user asked for the sub-agent '{agent}' (model {AGENTS[agent].llm.model}). Delegate the implementation to agent=\"{agent}\" with full context, "
-            "exact file paths and expected_files, then verify its result yourself and report to the user. You control the process and you talk to the user.")
+    return (
+        f"\n\n[routing] The user asked for the sub-agent '{agent}' (model {AGENTS[agent].llm.model}). "
+        f"Delegate the implementation to agent=\"{agent}\" with full context, exact file paths and expected_files, "
+        "then verify its result yourself and report to the user. You control the process and you talk to the user."
+    )

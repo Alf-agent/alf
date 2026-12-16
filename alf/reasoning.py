@@ -6,6 +6,7 @@ import uuid
 from .cognition import ui_reflect, ui_think
 from .core import CFG, ROOT, client
 from .memory import MEM_DIR, WM, _ask_yes, _build_context, _mem_add, _now, _sem_add, _skill_preview, _skill_save, _skills, _slug, _wm_reset
+from .cognition import _thinking
 from .runner import loop
 
 # ---- Think / Act / Reflect
@@ -52,7 +53,9 @@ def _propose_skill(sk):
     try: name, desc, ins, trig = _slug(sk.get("name", "")), str(sk.get("description", "")), str(sk.get("instructions", "")), str(sk.get("triggers", ""))
     except Exception: return
     dec = MEM_DIR / "declined_skills.txt"
-    if not name or not desc or len(ins) < 20 or name in _skills() or (dec.exists() and name in dec.read_text(encoding="utf-8").split()): return
+    if not name or not desc or len(ins) < 20: return
+    if name in _skills(): return
+    if dec.exists() and name in dec.read_text(encoding="utf-8").split(): return
     print("\n💡 I worked out a reusable procedure. Proposed new skill:"); _skill_preview(name, desc, trig, ins)
     if _ask_yes("save this skill for future requests?"): print("   " + _skill_save(name, desc, ins, trig, "agent"))
     else:
@@ -64,7 +67,8 @@ _TASK_WORDS = re.compile(r"\b(script|task|request|this|file|files|code|function|
 
 def _is_user_fact(f):
     f = str(f)
-    return len(f.split()) >= 4 and not f.startswith(("/", "~", "http")) and bool(_USER_FACT.search(f)) and not _TASK_WORDS.search(f)
+    if len(f.split()) < 4 or f.startswith(("/", "~", "http")): return False
+    return bool(_USER_FACT.search(f)) and not _TASK_WORDS.search(f)
 
 def _learn(request, plan, out, r):
     _mem_add("episodic", {"id": uuid.uuid4().hex[:6], "ts": _now(), "workspace": str(ROOT), "request": request[:400], "plan": plan["steps"] if plan else [],
@@ -98,8 +102,10 @@ def think_act_reflect(agent, msgs, request):
     idx = len(msgs) - 1; original = msgs[idx]["content"]
     _wm_reset(request)
     try:
-        ctx = _build_context(request, agent.name)
-        plan = _think(request, ctx) if len(request.split()) >= 4 else None
+        def _plan():
+            c = _build_context(request, agent.name)
+            return c, (_think(request, c) if len(request.split()) >= 4 else None)
+        ctx, plan = _thinking(_plan, agent, "is planning")
     except Exception as e:
         ctx, plan = "", None; print(f"⚠ think skipped: {type(e).__name__}: {e}")
     extra = ("\n\n[MEMORY CONTEXT - use it when relevant]\n" + ctx) if ctx else ""

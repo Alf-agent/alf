@@ -6,62 +6,138 @@ import sys
 import time
 from pathlib import Path
 from .agents import AGENTS, ORCH
-from .core import CFG, ROOT
+from .core import CFG, ROOT  # pylint: disable=cyclic-import
 
 # ---- user commands: /cog /skills /skill /memory
 def _cog_command(line):
-    from .memory import MEM_DIR, WM, _ask_yes, _mem_read, _mem_write, _sem_add, _skill_save, _skills, _slug, forget, list_skills
     if not line.startswith(("/cog", "/skill", "/memory")): return False
     cmd, *rest = line.split(None, 1); arg = " ".join(rest).strip()
     if cmd == "/cog":
         CFG["cognition"] = (arg != "off") if arg in ("on", "off") else not CFG["cognition"]; print("think/act/reflect + memory:", "ON" if CFG["cognition"] else "OFF")
-    elif cmd == "/skills": print(list_skills())
-    elif cmd == "/skill":
-        sub, _, tail = arg.partition(" "); tail = tail.strip()
-        if sub == "new":
-            name = tail or input("skill name: ").strip()
-            desc = input("when should it be used (one line): ").strip(); trig = input("trigger words, comma separated (optional): ").strip()
-            print("instructions (Markdown). Finish with a line containing only a dot:"); ins = []
-            while True:
-                ln = input("  ")
-                if ln.strip() == ".": break
-                ins.append(ln)
-            print(_skill_save(name, desc, "\n".join(ins), trig, "user"))
-        elif sub == "add":
-            bits = [b.strip() for b in tail.split("|")]
-            print(_skill_save(*bits[:3], by="user") if len(bits) >= 3 else "usage: /skill add <name> | <when to use> | <instructions>")
-        elif sub == "show": v = _skills().get(_slug(tail)); print(f"{v['path']}\n\n{v['body']}" if v else "no such skill")
-        elif sub == "delete":
-            v = _skills().get(_slug(tail))
-            if not v: print("no such skill")
-            elif MEM_DIR not in v["path"].parents: print("this skill lives in the workspace; delete it by hand: " + str(v["path"].parent))
-            elif _ask_yes(f"delete skill {v['name']}?"): shutil.rmtree(v["path"].parent); print("deleted")
-        elif sub in ("on", "off"):
-            v = _skills().get(_slug(tail))
-            if not v: print("no such skill")
-            else:
-                txt = re.sub(r"^enabled:.*\n", "", v["path"].read_text(encoding="utf-8"), flags=re.M)
-                v["path"].write_text(txt.replace("\n---\n", f"\nenabled: {'true' if sub == 'on' else 'false'}\n---\n", 1), encoding="utf-8"); print(f"skill {v['name']}: {sub}")
-        else: print(list_skills() + "\n\n/skill new <name> | add <name> | <when> | <how> | show <name> | delete <name> | on <name> | off <name>\nskills are folders with a SKILL.md in " + str(MEM_DIR / "skills") + " (or <workspace>/.agent/skills)")
-    else:
-        sub, _, tail = arg.partition(" "); tail = tail.strip()
-        if sub == "add": print(_sem_add(tail, "user", "user"))
-        elif sub == "forget": print(forget(tail))
-        elif sub == "clear":
-            if tail in ("semantic", "episodic", "all") and _ask_yes(f"erase {tail} memory?"):
-                for k in (("semantic", "episodic") if tail == "all" else (tail,)): _mem_write(k, [])
-                print("cleared")
-            elif tail == "working": WM.clear(); print("working memory cleared")
-            else: print("usage: /memory clear semantic|episodic|working|all")
-        else:
-            sem, epi = _mem_read("semantic"), _mem_read("episodic")
-            print(f"think/act/reflect: {'ON' if CFG['cognition'] else 'OFF'} | memory dir: {MEM_DIR}")
-            print(f"working: {WM.get('goal', '-')[:80]} | tools used: {len(WM.get('tools', []))} | errors: {len(WM.get('errors', []))}")
-            print(f"semantic: {len(sem)} facts | episodic: {len(epi)} episodes | skills: {len(_skills())}")
-            for x in sem[-5:]: print(f"  fact {x['id']}: {x['text'][:100]}")
-            for x in epi[-5:]: print(f"  episode {x['id']} {x['ts']}: {x['request'][:70]} -> {x.get('verdict', '?')}")
-            print("/memory add <fact> | forget <id> | clear semantic|episodic|working|all     /skills   /cog on|off")
+    elif cmd == "/skills": _show_skills()
+    elif cmd == "/skill": _skill_command(arg)
+    else: _memory_command(arg)
     return True
+
+
+def _show_skills():
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import list_skills  # pylint: disable=import-outside-toplevel
+    print(list_skills())
+
+
+def _skill_command(arg):
+    sub, _, tail = arg.partition(" "); tail = tail.strip()
+    handlers = {
+        "new": _new_skill,
+        "add": _add_skill,
+        "show": _show_skill,
+        "delete": _delete_skill,
+        "on": _toggle_skill,
+        "off": _toggle_skill,
+    }
+    handler = handlers.get(sub)
+    if handler: handler(tail, sub)
+    else: _skill_usage()
+
+
+def _new_skill(tail, _sub):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import _skill_save  # pylint: disable=import-outside-toplevel
+    name = tail or input("skill name: ").strip()
+    description = input("when should it be used (one line): ").strip()
+    triggers = input("trigger words, comma separated (optional): ").strip()
+    print("instructions (Markdown). Finish with a line containing only a dot:"); instructions = []
+    while True:
+        line = input("  ")
+        if line.strip() == ".": break
+        instructions.append(line)
+    print(_skill_save(name, description, "\n".join(instructions), triggers, "user"))
+
+
+def _add_skill(tail, _sub):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import _skill_save  # pylint: disable=import-outside-toplevel
+    bits = [bit.strip() for bit in tail.split("|")]
+    print(_skill_save(*bits[:3], by="user") if len(bits) >= 3 else "usage: /skill add <name> | <when to use> | <instructions>")
+
+
+def _show_skill(tail, _sub):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import _skills, _slug  # pylint: disable=import-outside-toplevel
+    skill = _skills().get(_slug(tail))
+    print(f"{skill['path']}\n\n{skill['body']}" if skill else "no such skill")
+
+
+def _delete_skill(tail, _sub):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import MEM_DIR, _ask_yes, _skills, _slug  # pylint: disable=import-outside-toplevel
+    skill = _skills().get(_slug(tail))
+    if not skill: print("no such skill")
+    elif MEM_DIR not in skill["path"].parents: print("this skill lives in the workspace; delete it by hand: " + str(skill["path"].parent))
+    elif _ask_yes(f"delete skill {skill['name']}?"): shutil.rmtree(skill["path"].parent); print("deleted")
+
+
+def _toggle_skill(tail, sub):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import _skills, _slug  # pylint: disable=import-outside-toplevel
+    skill = _skills().get(_slug(tail))
+    if not skill: print("no such skill")
+    else:
+        text = re.sub(r"^enabled:.*\n", "", skill["path"].read_text(encoding="utf-8"), flags=re.M)
+        skill["path"].write_text(text.replace("\n---\n", f"\nenabled: {'true' if sub == 'on' else 'false'}\n---\n", 1), encoding="utf-8")
+        print(f"skill {skill['name']}: {sub}")
+
+
+def _skill_usage():
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import MEM_DIR, list_skills  # pylint: disable=import-outside-toplevel
+    print(list_skills() + "\n\n/skill new <name> | add <name> | <when> | <how> | show <name> | delete <name> | on <name> | off <name>\n"
+          "skills are folders with a SKILL.md in " + str(MEM_DIR / "skills") + " (or <workspace>/.agent/skills)")
+
+
+def _memory_command(arg):
+    sub, _, tail = arg.partition(" "); tail = tail.strip()
+    if sub == "add": _add_memory(tail)
+    elif sub == "forget": _forget_memory(tail)
+    elif sub == "clear": _clear_memory(tail)
+    else:
+        _show_memory()
+
+
+def _add_memory(tail):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import _sem_add  # pylint: disable=import-outside-toplevel
+    print(_sem_add(tail, "user", "user"))
+
+
+def _forget_memory(tail):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import forget  # pylint: disable=import-outside-toplevel
+    print(forget(tail))
+
+
+def _clear_memory(tail):
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import WM, _ask_yes, _mem_write  # pylint: disable=import-outside-toplevel
+    if tail in ("semantic", "episodic", "all") and _ask_yes(f"erase {tail} memory?"):
+        kinds = ("semantic", "episodic") if tail == "all" else (tail,)
+        for kind in kinds: _mem_write(kind, [])
+        print("cleared")
+    elif tail == "working": WM.clear(); print("working memory cleared")
+    else: print("usage: /memory clear semantic|episodic|working|all")
+
+
+def _show_memory():
+    # This lazy import avoids the memory -> cognition UI dependency cycle.
+    from .memory import MEM_DIR, WM, _mem_read, _skills  # pylint: disable=import-outside-toplevel
+    semantic, episodic = _mem_read("semantic"), _mem_read("episodic")
+    print(f"think/act/reflect: {'ON' if CFG['cognition'] else 'OFF'} | memory dir: {MEM_DIR}")
+    print(f"working: {WM.get('goal', '-')[:80]} | tools used: {len(WM.get('tools', []))} | errors: {len(WM.get('errors', []))}")
+    print(f"semantic: {len(semantic)} facts | episodic: {len(episodic)} episodes | skills: {len(_skills())}")
+    for item in semantic[-5:]: print(f"  fact {item['id']}: {item['text'][:100]}")
+    for item in episodic[-5:]: print(f"  episode {item['id']} {item['ts']}: {item['request'][:70]} -> {item.get('verdict', '?')}")
+    print("/memory add <fact> | forget <id> | clear semantic|episodic|working|all     /skills   /cog on|off")
 
 
 _MEM_NOTE = (" Memory: your task may include a 'MEMORY CONTEXT' and a 'PLAN' section; use them. Use recall to look up earlier work or preferences, "
@@ -140,12 +216,12 @@ def _rtl_wrap(text, width):
 
 def _say(text, style="", indent=2, first=""):
     """print text; Persian/Arabic lines are wrapped, bidi-ordered and right-aligned for terminals without bidi support"""
-    mode, W = _rtl_mode(), _w()
+    mode, width = _rtl_mode(), _w()
     for k, ln in enumerate(str(text).splitlines() or [""]):
         if mode != "off" and _has_rtl(ln):
             body = (first.strip() + " " if first and k == 0 else "") + ln.strip()
-            for l2 in _rtl_wrap(body, max(W - indent - 4, 20)):
-                if mode == "shape": v = _vis(l2); _emit((" " * max(W - 2 - _cl(v), 0) + v, style))
+            for l2 in _rtl_wrap(body, max(width - indent - 4, 20)):
+                if mode == "shape": v = _vis(l2); _emit((" " * max(width - 2 - _cl(v), 0) + v, style))
                 else: _emit(("\u200f" + l2, style))
         else: _emit((" " * indent + (first if k == 0 else " " * _cl(first)) + ln, style))
 
@@ -224,13 +300,13 @@ def ui_result(indent, name, result):
 
 def ui_sub_start(name, task): _emit(("    ⎿  ", "grey50"), (f"{name} working: ", "magenta"), (_vis(str(task)[:90]).replace("\n", " "), "grey62"))
 
-def ui_sub_done(name): pass
+def ui_sub_done(_name): pass
 
 def ui_warn(t): _emit(("  ⚠ ", "yellow"), (_vis(t), "yellow"))
 
 def ui_error(e): _emit(("✗ ", "bold red"), (_vis(str(e)), "red"))
 
-def ui_thought(indent, agent, t): _say(t[:220], "italic grey62", len(indent), "✻ ")
+def ui_thought(indent, _agent, t): _say(t[:220], "italic grey50", len(indent), "✻ ")
 
 def ui_think(plan):
     _emit(("✻ ", "bold orange3"), ("Plan: ", "bold"), (_vis(plan["goal"]), "grey70"))
@@ -240,6 +316,28 @@ def ui_think(plan):
 def ui_reflect(r):
     col = {"ok": "green", "retry": "yellow", "blocked": "red"}.get(r["verdict"], "grey62")
     _emit(("  ↺ ", col), (f"Self-check: {r['verdict']}", col), (_vis(" - " + r["reason"]) if r["reason"] else "", "grey62"))
+
+def _answer_rule(label, col):
+    """A titled rule above the final answer, so it stands apart from the grey progress, thought and report lines."""
+    if _RICH: UI.print(Rule(Text(f" {label} ", style=f"bold {col}"), style=col, align="left"))
+    else: print(f"-- {label} --")
+
+# def ui_answer(reply):
+#     r = str(reply).strip()
+#     if not r: return                       # a queued prompt returns "" at once: nothing to show yet
+#     ok, blocked = r.startswith("✅"), r.startswith("⛔")
+#     body = r[1:].strip() if ok or blocked else r
+#     files, m = [], re.search(r"\n?Files: (.*)$", body, re.S)
+#     if ok and m: files = [f.strip() for f in m.group(1).split(",") if f.strip()]; body = body[:m.start()].strip()
+#     _emit(("", ""))
+#     chat = not blocked and not files and UIS["tools"] <= 1          # a plain reply, not a finished piece of work
+#     _answer_rule("Alf" if chat else ("Blocked" if blocked else "Done"), "red" if blocked else ("orange3" if chat else "green"))
+#     _markdown(body, bullet="")
+#     if files:
+#         _emit(("  ⎿  ", "grey50"), (f"Files ({len(files)})", "bold"))
+#         for f in files: _emit(("       ", ""), (f, "cyan"))
+#     if UIS["tools"]: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - UIS['t0'])}s · {UIS['tools']} tool call{'s' if UIS['tools'] != 1 else ''}", "grey50"))
+#     _emit(("", ""))
 
 def ui_answer(reply):
     r = str(reply).strip(); ok, blocked = r.startswith("✅"), r.startswith("⛔")
@@ -255,7 +353,9 @@ def ui_answer(reply):
         for f in files: _emit(("       ", ""), (f, "cyan"))
     if UIS["tools"]: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - UIS['t0'])}s · {UIS['tools']} tool call{'s' if UIS['tools'] != 1 else ''}", "grey50"))
     _emit(("", ""))
+def _thinking(fn, _agent, _label="is thinking"):
+    return fn()
 
-def _thinking(fn, agent):
-    if not _RICH or not sys.stdout.isatty(): return fn()
-    with UI.status(Text(f"✻ {agent.name} is thinking…", style="grey62"), spinner="dots"): return fn()
+def ui_ack():
+    """Printed the moment a prompt is accepted, before any checks or planning, so the user knows the task was received."""
+    _emit(("  ✓ ", "bold green"), ("Got it, working on it…", "grey62"))

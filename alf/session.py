@@ -1,6 +1,7 @@
 """Concurrent prompts. Enter queues a prompt; Ctrl+J or "+ text" attaches it to the running task."""
 import builtins
 import itertools
+import os
 import queue
 import re
 import sys
@@ -30,12 +31,13 @@ ORCH.system += (" Every user message is a NEW request. Never continue, retry or 
 HISTORY[0]["content"] = ORCH.system
 _real_input = builtins.input
 _real_ui_input = cognition.ui_input
+_ORIGINALS = {}
 
 
-class Cancelled(KeyboardInterrupt):
+class Cancelled(KeyboardInterrupt):  # pylint: disable=too-few-public-methods
     pass
 
-class Job:
+class Job:  # pylint: disable=too-few-public-methods
     def __init__(self, kind, text, line="", agent=""):
         self.id, self.kind, self.text, self.line, self.agent, self.dropped = next(_ids), kind, text, line or text, agent, False
 
@@ -58,7 +60,7 @@ def _worker():
             else:
                 if CFG.get("isolate_tasks", True): del HISTORY[1:]     # every task starts clean: nothing of an earlier task leaks into this one
                 HISTORY.append({"role": "user", "content": job.text}); out = _tar(ORCH, HISTORY, job.line)
-            _say(f"task #{job.id} finished: {_brief(job)}", "bold green"); ui_answer(out)
+            _say(f"task #{job.id} finished: {_brief(job)}", "grey62"); ui_answer(out)
             if CFG.get("speak"): speak(str(out))
         except KeyboardInterrupt: outcome = "cancelled"; _repair_history(); _say(f"⏹ task #{job.id} cancelled", "yellow")
         except Exception as e: outcome, out = "error", f"{type(e).__name__}: {e}"; ui_error(f"task #{job.id}: {type(e).__name__}: {e}")
@@ -69,7 +71,7 @@ def _worker():
             for t in late:
                 nxt = Job("task", t); _Q.put(nxt); _say(f"📎 the note arrived after the last step, so it runs next as task #{nxt.id}")
             if not _Q.empty(): _say(f"▶ next: #{_Q.queue[0].id} {_brief(_Q.queue[0])}")
-            
+
 def _remember(job, outcome, out):
     if job.kind != "task": return
     RECENT.append({"id": job.id, "request": job.line.replace("\n", " ").strip()[:200], "outcome": outcome, "summary": str(out).replace("\n", " ").strip()[:160]})
@@ -137,7 +139,7 @@ try:
     from . import fs
     if hasattr(fs, "ui_input"): fs.ui_input = cognition.ui_input
 except Exception: pass
-runner._thinking = lambda fn, agent: fn()      # a spinner would fight with the prompt that stays open while tasks run
+runner._thinking = lambda fn, agent: fn()      # pylint: disable=protected-access
 _orig_ui_tool = runner.ui_tool
 
 
@@ -160,13 +162,15 @@ def _repair_history():
 def _install_keys():
     """Same prompt as cognition.ui_prompt (history, Esc+Enter = new line) plus Ctrl+J = attach to the running task."""
     try:
-        from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
-        from prompt_toolkit.keys import Keys
+        from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES  # pylint: disable=import-outside-toplevel
+        from prompt_toolkit.keys import Keys  # pylint: disable=import-outside-toplevel
         for seq in ("\x1b[13;5u", "\x1b[27;5;13~"): ANSI_SEQUENCES[seq] = Keys.ControlJ     # Ctrl+Enter, if your terminal reports it
         for seq in ("\x1b[13;2u", "\x1b[27;2;13~"): ANSI_SEQUENCES[seq] = (Keys.Escape, Keys.ControlM)   # Shift+Enter, if your terminal reports it = Esc, Enter = new line
     except Exception: pass
-    if not cognition._PT and sys.stdin.isatty() and not STATE.get("warned_pt"): STATE["warned_pt"] = True; _say("⚠ " + _NO_PT, "yellow")
-    if not (cognition._PT and sys.stdin.isatty()) or UIS.get("session") is not None: return
+    if not cognition._PT and sys.stdin.isatty() and not STATE.get("warned_pt"):  # pylint: disable=protected-access
+        STATE["warned_pt"] = True; _say("⚠ " + _NO_PT, "yellow")
+    if not (cognition._PT and sys.stdin.isatty()) or UIS.get("session") is not None:  # pylint: disable=protected-access
+        return
     kb = cognition.KeyBindings()
     @kb.add("escape", "enter")
     def _newline(event): event.current_buffer.insert_text("\n")
@@ -181,28 +185,47 @@ def _attach(text):
     _say(f"📎 attached to task #{STATE['job'].id}; the orchestrator reads it before its next step")
     return ""
 
+def _read_prompt_line():
+    try:
+        from prompt_toolkit.patch_stdout import patch_stdout  # pylint: disable=import-outside-toplevel
+        with patch_stdout(raw=True): return _ORIGINALS["prompt"]()
+    except ImportError:
+        return _ORIGINALS["prompt"]()
+
+
+def _cancel_running_prompt():
+    if STATE["job"] is None or STATE["cancel"].is_set(): return False
+    STATE["cancel"].set(); _say("⏹ cancelling the running task at its next step (press Ctrl+C again to quit)", "yellow")
+    return True
+
+
+def _process_prompt_line(line):
+    with _LOCK: pending = STATE["questions"].pop(0) if STATE["questions"] else None
+    if pending:
+        STATE["attach_key"] = False; pending[1]["a"] = line; pending[0].set()
+        return ""
+    if STATE["attach_key"]:
+        STATE["attach_key"] = False
+        return _attach(line.strip())
+    stripped = line.lstrip(" \t")                 # note: str.strip() would also remove the marker character
+    if stripped.startswith(ATTACH_MARK) or re.match(r"^\+(\s|$)", stripped):
+        return _attach(stripped.lstrip(ATTACH_MARK).lstrip("+").strip())
+    return line
+
+
 def _prompt():
     _install_keys()
     while True:
         try:
-            try:
-                from prompt_toolkit.patch_stdout import patch_stdout
-                with patch_stdout(raw=True): line = _orig_prompt()
-            except ImportError: line = _orig_prompt()
+            line = _read_prompt_line()
         except KeyboardInterrupt:
-            if STATE["job"] is not None and not STATE["cancel"].is_set():
-                STATE["cancel"].set(); _say("⏹ cancelling the running task at its next step (press Ctrl+C again to quit)", "yellow"); continue
-            raise
-        with _LOCK: pending = STATE["questions"].pop(0) if STATE["questions"] else None
-        if pending: STATE["attach_key"] = False; pending[1]["a"] = line; pending[0].set(); return ""
-        if STATE["attach_key"]: STATE["attach_key"] = False; return _attach(line.strip())
-        s = line.lstrip(" \t")                 # note: str.strip() would also remove the marker character
-        if s.startswith(ATTACH_MARK) or re.match(r"^\+(\s|$)", s): return _attach(s.lstrip(ATTACH_MARK).lstrip("+").strip())
-        return line
+            if not _cancel_running_prompt(): raise
+            continue
+        return _process_prompt_line(line)
 
 
 # ---------------------------------------------------------------- what the REPL calls
-def submit(agent, msgs, line):
+def submit(_agent, msgs, line):
     """Replaces think_act_reflect in the REPL: queue the prompt instead of blocking."""
     last = msgs[-1] if msgs and msgs[-1].get("role") == "user" else None
     content = last["content"] if last else line
@@ -233,9 +256,8 @@ _SETUP = {
 
 def _terminal():
     tp, term = os.environ.get("TERM_PROGRAM", ""), os.environ.get("TERM", "")
-    if tp == "iTerm.app": return "iterm"
-    if tp == "Apple_Terminal": return "apple"
-    if tp == "vscode": return "vscode"
+    known_terminals = {"iTerm.app": "iterm", "Apple_Terminal": "apple", "vscode": "vscode"}
+    if tp in known_terminals: return known_terminals[tp]
     if tp.lower() == "ghostty" or "ghostty" in term: return "ghostty"
     if tp == "WezTerm": return "wezterm"
     if "kitty" in term or os.environ.get("KITTY_WINDOW_ID"): return "kitty"
@@ -244,12 +266,12 @@ def _terminal():
 _NO_PT = "prompt_toolkit is not installed, so Shift+Enter, Esc+Enter and Ctrl+J are unavailable (the prompt is a plain input line). Install it with:  pip install prompt_toolkit  (inside the same virtual environment), then restart Alf. '+ <text>' still attaches a note to the running task."
 
 def _keys_cmd(arg):
-    if not cognition._PT: print(_NO_PT); return
+    if not cognition._PT: print(_NO_PT); return  # pylint: disable=protected-access
     if arg == "test":
-        from prompt_toolkit.application import Application, run_in_terminal
-        from prompt_toolkit.key_binding import KeyBindings
-        from prompt_toolkit.layout import Layout
-        from prompt_toolkit.widgets import Label
+        from prompt_toolkit.application import Application, run_in_terminal  # pylint: disable=import-outside-toplevel
+        from prompt_toolkit.key_binding import KeyBindings  # pylint: disable=import-outside-toplevel
+        from prompt_toolkit.layout import Layout  # pylint: disable=import-outside-toplevel
+        from prompt_toolkit.widgets import Label  # pylint: disable=import-outside-toplevel
         kb = KeyBindings()
         @kb.add("<any>")
         def _(event):
@@ -277,46 +299,70 @@ EXTRA_HELP = ("\n  Enter while a task runs  queue the prompt; it starts automati
               "\n  use <model> to ...       say it in a prompt, e.g. 'use gemini to create ...' (models come from /model)"
               "\n  /plugins  /mcp           plugins and MCP tool servers")
 
+def _queue_command(_arg):
+    job = STATE["job"]
+    print(f"running: #{job.id} {_brief(job)}  ({int(time.time() - STATE['t0'])}s)" if job else "running: nothing")
+    for queued in list(_Q.queue):
+        if not queued.dropped: print(f"queued:  #{queued.id} {_brief(queued)}")
+    return True
+
+
+def _cancel_command(arg):
+    if arg.isdigit():
+        for queued in list(_Q.queue):
+            if queued.id == int(arg):
+                queued.dropped = True; print(f"removed #{queued.id} from the queue")
+                return
+        print("no queued task with that number")
+        return
+    if arg == "all":
+        for queued in list(_Q.queue): queued.dropped = True
+    if STATE["job"] is not None: STATE["cancel"].set(); print("⏹ cancelling the running task at its next step")
+    elif arg != "all": print("nothing is running")
+
+
+def _attach_command(arg):
+    text = _attach(arg)
+    if text: print("nothing is running, so this is a normal prompt:", text)
+    return True
+
+
+def _reset_or_workspace_command(cmd, _arg):
+    if STATE["job"] is not None or not _Q.empty():
+        print(f"{cmd} is not possible while tasks are running or queued. Use /cancel all first.")
+        return True
+    if cmd == "/reset":
+        HISTORY[:] = HISTORY[:1]; RECENT.clear()
+        return False
+    return None
+
+
+_COMMAND_HANDLERS = {"/queue": _queue_command, "/cancel": _cancel_command, "/attach": _attach_command}
+
+
 def _command(line):
-    if not line.startswith("/"): return _orig_cog(line)
+    if not line.startswith("/"): return _ORIGINALS["cog"](line)
     if line.strip() == "/help": print(_cli.HELP + EXTRA_HELP); return True
     cmd, _, arg = line.partition(" "); arg = arg.strip()
-    if cmd == "/queue":
-        job = STATE["job"]
-        print(f"running: #{job.id} {_brief(job)}  ({int(time.time() - STATE['t0'])}s)" if job else "running: nothing")
-        for j in list(_Q.queue):
-            if not j.dropped: print(f"queued:  #{j.id} {_brief(j)}")
-        return True
-    if cmd == "/cancel":
-        if arg.isdigit():
-            for j in list(_Q.queue):
-                if j.id == int(arg): j.dropped = True; print(f"removed #{j.id} from the queue"); return True
-            print("no queued task with that number"); return True
-        if arg == "all":
-            for j in list(_Q.queue): j.dropped = True
-        if STATE["job"] is not None: STATE["cancel"].set(); print("⏹ cancelling the running task at its next step")
-        elif arg != "all": print("nothing is running")
-        return True
-    if cmd == "/attach":
-        text = _attach(arg)
-        if text: print("nothing is running, so this is a normal prompt:", text)
-        return True
-    if cmd in ("/reset", "/ws") and (STATE["job"] is not None or not _Q.empty()):
-        print(f"{cmd} is not possible while tasks are running or queued. Use /cancel all first."); return True
-    if cmd == "/reset": HISTORY[:] = HISTORY[:1]; RECENT.clear(); return False
+    handler = _COMMAND_HANDLERS.get(cmd)
+    if handler: return handler(arg) or cmd == "/cancel"
+    if cmd in ("/reset", "/ws"):
+        result = _reset_or_workspace_command(cmd, arg)
+        if result is not None: return result
     if cmd in COMMANDS:
         try: COMMANDS[cmd](arg)
-        except Exception as e: print(f"❌ {cmd}: {type(e).__name__}: {e}")
+        except Exception as error: print(f"❌ {cmd}: {type(error).__name__}: {error}")
         return True
-    return _orig_cog(line)
+    return _ORIGINALS["cog"](line)
 
 _cli = sys.modules.get(__package__ + ".cli")
-_pname = "ui_prompt" if _cli is not None and hasattr(_cli, "ui_prompt") else "_boxed_input"
+_PNAME = "ui_prompt" if _cli is not None and hasattr(_cli, "ui_prompt") else "_boxed_input"
 _missing = []
-for _name in (_pname, "_cog_command", "think_act_reflect", "delegate"):
+for _name in (_PNAME, "_cog_command", "think_act_reflect", "delegate"):
     if _cli is None or not hasattr(_cli, _name): _missing.append(_name)
 if _missing: print("⚠ session: concurrent prompts are disabled because alf.cli has no " + ", ".join(_missing) + " (send me alf/cli.py to adapt it)")
 else:
-    _orig_prompt, _orig_cog = getattr(_cli, _pname), _cli._cog_command
-    setattr(_cli, _pname, _prompt)
-    _cli.think_act_reflect, _cli.delegate, _cli._cog_command = submit, submit_delegate, _command
+    _ORIGINALS.update(prompt=getattr(_cli, _PNAME), cog=_cli._cog_command)  # pylint: disable=protected-access
+    setattr(_cli, _PNAME, _prompt)
+    _cli.think_act_reflect, _cli.delegate = submit, submit_delegate
+    setattr(_cli, "_cog_command", _command)
