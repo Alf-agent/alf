@@ -13,6 +13,7 @@ CFG = {
     "base_url": os.getenv("AGENT_BASE_URL", "http://localhost:11434/v1"),
     "model": os.getenv("AGENT_MODEL", "qwen3:8b"),
     "yes": False,
+    "service_mode": False,
     "max_steps": 25,
     "speak": False,
     "image_backend": os.getenv("IMAGE_BACKEND", "a1111"),      # a1111 | openai

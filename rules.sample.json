@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "wake_words": [
+    "alf",
+    "alfi"
+  ],
+  "voice_service": {
+    "require_wake_word": true,
+    "avoid_mic_collision": true,
+    "chunk_seconds": 3,
+    "followup_seconds": 8,
+    "open_camera_on_camera_command": true,
+    "speak_replies": true
+  },
+  "constraints": {
+    "require_permission_for": [
+      "shell",
+      "write_file",
+      "delete_path",
+      "move_path",
+      "camera",
+      "external_read",
+      "external_write",
+      "email_send",
+      "download",
+      "install"
+    ],
+    "allowed_tools": [],
+    "denied_tools": [],
+    "allowed_paths": [
+      "."
+    ],
+    "blocked_paths": [
+      "~/.ssh",
+      "~/.aws",
+      "~/.gnupg",
+      "~/.alf"
+    ],
+    "allowed_commands": [],
+    "blocked_commands": [
+      "rm -rf /",
+      "sudo ",
+      "mkfs",
+      "dd if=",
+      ":(){",
+      "shutdown",
+      "reboot"
+    ],
+    "never_auto_approve_in_service": true
+  },
+  "platforms": {
+    "personal-email": {
+      "preset": "email",
+      "user": "you@gmail.com",
+      "imap": "imap.gmail.com:993",
+      "smtp": "smtp.gmail.com:465",
+      "secret": "vault:conn.personal-email",
+      "policy": "ask",
+      "grant": [
+        "orchestrator",
+        "researcher"
+      ],
+      "desc": "Personal Gmail (IMAP read + SMTP send)"
+    },
+    "work-email": {
+      "preset": "email",
+      "user": "you@company.com",
+      "imap": "mail.company.com:993",
+      "smtp": "mail.company.com:587",
+      "secret": "vault:conn.work-email",
+      "policy": "read",
+      "grant": [
+        "orchestrator",
+        "researcher"
+      ],
+      "desc": "Work email server (read only)"
+    },
+    "figma": {
+      "preset": "figma",
+      "secret": "vault:conn.figma",
+      "policy": "read",
+      "grant": [
+        "orchestrator",
+        "researcher",
+        "designer"
+      ],
+      "desc": "Figma designs, frames, and comments"
+    },
+    "github": {
+      "preset": "github",
+      "secret": "env:GITHUB_TOKEN",
+      "policy": "read",
+      "grant": [
+        "orchestrator",
+        "coder",
+        "researcher"
+      ],
+      "desc": "GitHub repositories and issues"
+    },
+    "slack": {
+      "preset": "slack",
+      "secret": "vault:conn.slack",
+      "policy": "ask",
+      "grant": [
+        "orchestrator",
+        "researcher"
+      ],
+      "desc": "Slack workspace"
+    },
+    "notion": {
+      "preset": "notion",
+      "secret": "vault:conn.notion",
+      "policy": "read",
+      "grant": [
+        "orchestrator",
+        "researcher",
+        "writer"
+      ],
+      "desc": "Notion pages and databases"
+    },
+    "custom-api": {
+      "preset": "rest",
+      "url": "https://api.example.com",
+      "auth": "bearer",
+      "secret": "vault:conn.custom-api",
+      "paths": [
+        "/v1/"
+      ],
+      "policy": "read",
+      "grant": [
+        "orchestrator",
+        "researcher"
+      ],
+      "desc": "Custom REST API"
+    }
+  }
+}

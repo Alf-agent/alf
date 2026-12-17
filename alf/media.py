@@ -1,6 +1,9 @@
 """Images, speech, video and GIF tools."""
 import array
 import base64
+import contextlib
+import hashlib
+import inspect
 import json
 import math
 import os
@@ -11,10 +14,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 from openai import OpenAI
 from . import settings
 from .core import CFG, ROOT, as_list, confirm, safe, tool
@@ -175,19 +183,50 @@ def has_stt():
     return bool(str(CFG.get("stt_url") or os.getenv("STT_URL") or "").strip())
 
 
+_SILENCE_HALLUCINATIONS = {
+    "you", "you.", "thank you", "thank you.", "thanks", "thanks.",
+    "thanks for watching", "thanks for watching.", "bye", "bye.",
+    "goodbye", "goodbye.", "mbc news", "...", ".",
+}
+
+
+def _mlx_transcribe(p, repo, lang):
+    import mlx_whisper
+    need("ffmpeg")
+    sig = set(inspect.signature(mlx_whisper.transcribe).parameters)
+    kw = {"path_or_hf_repo": repo}
+    if lang and "language" in sig: kw["language"] = lang
+    if "condition_on_previous_text" in sig: kw["condition_on_previous_text"] = False
+    if "no_speech_threshold" in sig: kw["no_speech_threshold"] = 0.6
+    if "compression_ratio_threshold" in sig: kw["compression_ratio_threshold"] = 2.4
+    if "logprob_threshold" in sig: kw["logprob_threshold"] = -1.0
+    if "verbose" in sig: kw["verbose"] = None
+    prev_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
+    if _is_stt_cached(repo, "mlx_whisper"):
+        os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    try:
+        res = mlx_whisper.transcribe(str(p), **kw)
+    finally:
+        if prev_pb is None: os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
+        else: os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_pb
+    segs = res.get("segments") if isinstance(res, dict) else None
+    if isinstance(segs, list) and segs:
+        kept = [str(s.get("text", "")).strip() for s in segs if float(s.get("no_speech_prob", 0.0) or 0.0) < 0.75]
+        return " ".join(x for x in kept if x).strip()
+    return str((res or {}).get("text", "")).strip()
+
+
 def transcribe_file(p, language=""):
     lang = (language or CFG.get("stt_lang") or os.getenv("STT_LANG", "")).strip()
     if have("mlx_whisper"):
-        import mlx_whisper
-        need("ffmpeg")
         repo = _ensure_stt_model_permission(str(CFG.get("stt_model") or os.getenv("STT_MODEL", "mlx-community/whisper-large-v3-turbo")), "mlx_whisper")
-        kw = {"path_or_hf_repo": repo}
-        if lang: kw["language"] = lang
-        return mlx_whisper.transcribe(str(p), **kw)["text"].strip()
+        return _mlx_transcribe(p, repo, lang)
     if have("faster_whisper"):
         from faster_whisper import WhisperModel
         m = _ensure_stt_model_permission(str(CFG.get("stt_model") or os.getenv("STT_MODEL", "small")), "faster_whisper")
-        segs, _ = WhisperModel(m, compute_type="int8").transcribe(str(p), language=lang or None)
+        segs, _ = WhisperModel(m, compute_type="int8").transcribe(
+            str(p), language=lang or None, vad_filter=True, condition_on_previous_text=False, no_speech_threshold=0.6
+        )
         return " ".join(s.text.strip() for s in segs)
     remote = _transcribe_remote(p, lang)
     if remote is not None: return remote
@@ -205,32 +244,60 @@ def speech_to_text(audio, language="", save_to=""):
     return (f"transcript saved to {save_to}\n" if save_to else "") + text[:4000]
 
 
-def _mic_src_args():
-    dev = str(CFG.get("mic_device") or os.getenv("MIC_DEVICE", "")).strip()
+def list_mics():
+    """Return available audio input devices as [(id_or_name, label), ...]."""
     if sys.platform == "darwin":
-        if not dev: dev = ":0"
-        elif ":" not in dev: dev = ":" + dev
+        if not shutil.which("ffmpeg"): return []
+        r = subprocess.run(["ffmpeg", "-f", "avfoundation", "-list_devices", "true", "-i", ""], capture_output=True, text=True, check=False)
+        out, in_audio = [], False
+        for ln in (r.stderr or "").splitlines():
+            if "AVFoundation audio devices:" in ln: in_audio = True; continue
+            if in_audio:
+                m = re.search(r"\[(\d+)\]\s+(.+)$", ln)
+                if m: out.append((m.group(1), m.group(2).strip()))
+        return out
+    return []
+
+
+def default_mic():
+    """Pick configured or first physical microphone (skipping loopback drivers)."""
+    dev = str(CFG.get("mic_device") or os.getenv("MIC_DEVICE", "")).strip()
+    if dev: return dev
+    if sys.platform == "darwin":
+        mics = list_mics()
+        for idx, label in mics:
+            if not re.search(r"teams audio|blackhole|soundflower|loopback|virtual|obs", label, re.I):
+                return f":{idx}"
+        return f":{mics[0][0]}" if mics else ":0"
+    return "default"
+
+
+def _mic_src_args():
+    dev = default_mic()
+    if sys.platform == "darwin":
+        if ":" not in dev: dev = ":" + dev
         return ["-f", "avfoundation", "-i", dev]
     if sys.platform.startswith("linux"):
         return ["-f", "pulse", "-i", dev or "default"]
-    return ["-f", "dshow", "-i", f"audio={dev}" if dev else "audio=default"]
+    return ["-f", "dshow", "-i", f"audio={dev}" if dev and dev != "default" else "audio=default"]
 
 
 def _mic_error(stderr):
-    hint = " (allow microphone access for your terminal; list devices: ffmpeg -f avfoundation -list_devices true -i '')" if sys.platform == "darwin" else ""
+    hint = " (allow Microphone access for your terminal in System Settings > Privacy & Security > Microphone; list devices: ffmpeg -f avfoundation -list_devices true -i '')" if sys.platform == "darwin" else ""
     return f"recording failed{hint}: {(stderr or '')[-300:]}"
 
 
-def _record_vad(out, src_args, silence_sec=1.5, max_seconds=25):
-    """Record 16kHz mono PCM until trailing silence after speech, Enter key, or max_seconds."""
+def _record_vad(out, src_args, silence_sec=1.6, max_seconds=25, start_timeout_sec=10):
+    """Record 16kHz mono PCM with adaptive noise floor until trailing silence after speech, Enter key, or max_seconds."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *src_args, "-f", "s16le", "-ar", "16000", "-ac", "1", "pipe:1"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     chunk_bytes = 3200  # 100ms @ 16kHz * 2 bytes
     max_chunks = max(int(max_seconds * 10), 10)
-    sil_limit = max(int(silence_sec * 10), 5)
-    frames, baseline, heard_speech, sil_chunks = [], [], False, 0
+    sil_limit = max(int(silence_sec * 10), 6)
+    wait_limit = max(int(start_timeout_sec * 10), 20)
+    frames, baseline, noise, heard_speech, speech_streak, sil_chunks = [], [], 45.0, False, 0, 0
     is_tty = sys.stdin.isatty()
-    print(f"🎙️  listening (auto-stops on silence, or press Enter; max {max_seconds}s)...")
+    print(f"🎙️  listening (speak naturally; auto-stops on silence, or press Enter; max {max_seconds}s)...")
     try:
         for idx in range(max_chunks):
             raw = proc.stdout.read(chunk_bytes)
@@ -239,15 +306,28 @@ def _record_vad(out, src_args, silence_sec=1.5, max_seconds=25):
             samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
             if samples:
                 rms = math.sqrt(sum(s * s for s in samples) / len(samples))
-                if idx < 3: baseline.append(rms)
+                peak = max(abs(s) for s in samples)
+                if idx < 2:
+                    pass  # skip CoreAudio mic-open transient
+                elif idx < 6:
+                    baseline.append(rms)
+                    noise = max(15.0, sum(baseline) / len(baseline))
                 else:
-                    noise = sum(baseline) / len(baseline) if baseline else 100.0
-                    thresh = max(350.0, noise * 2.5)
-                    if rms > thresh:
-                        heard_speech, sil_chunks = True, 0
-                    elif heard_speech:
-                        sil_chunks += 1
-                        if sil_chunks >= sil_limit: break
+                    thresh = max(65.0, min(noise * 2.2, 800.0))
+                    is_speech = rms > thresh or (peak > max(320.0, noise * 5.0))
+                    if is_speech:
+                        speech_streak += 1
+                        sil_chunks = 0
+                        if speech_streak >= 2 or rms > thresh * 1.8:
+                            heard_speech = True
+                    else:
+                        speech_streak = 0
+                        if heard_speech:
+                            sil_chunks += 1
+                            if sil_chunks >= sil_limit: break
+                        else:
+                            noise = max(15.0, 0.85 * noise + 0.15 * rms)
+                            if idx >= wait_limit: break
             if is_tty:
                 try:
                     if select.select([sys.stdin], [], [], 0)[0]:
@@ -267,6 +347,35 @@ def _record_vad(out, src_args, silence_sec=1.5, max_seconds=25):
     return True
 
 
+def _analyze_samples(samples, rate=16000):
+    if len(samples) < 400:
+        return {"peak": 0, "active_pct": 0, "tone": ""}
+    chunk = max(rate // 10, 1)
+    rms_vals = []
+    for i in range(0, len(samples), chunk):
+        seg = samples[i:i + chunk]
+        if seg: rms_vals.append(math.sqrt(sum(s * s for s in seg) / len(seg)))
+    sorted_rms = sorted(rms_vals)
+    noise_floor = max(15.0, sorted_rms[0])
+    thresh = max(65.0, min(noise_floor * 2.2, 220.0))
+    active = [r for r in rms_vals if r > thresh]
+    active_pct = int(100 * len(active) / max(len(rms_vals), 1))
+    pool = active or rms_vals
+    mean_rms = sum(pool) / len(pool)
+    var = sum((r - mean_rms) ** 2 for r in pool) / len(pool)
+    cv = math.sqrt(var) / max(mean_rms, 1.0)
+    zcr = sum(1 for a, b in zip(samples, samples[1:]) if (a >= 0) != (b >= 0)) / max(len(samples) - 1, 1)
+    energy = "soft/low energy" if mean_rms < 250 else ("loud/emphatic energy" if mean_rms > 1800 else "moderate energy")
+    delivery = "expressive/animated" if (cv > 0.55 or zcr > 0.14) else ("calm/steady" if cv < 0.35 else "natural")
+    dur = len(samples) / rate
+    peak = max(abs(s) for s in samples)
+    return {
+        "peak": peak,
+        "active_pct": active_pct,
+        "tone": f"duration={dur:.1f}s, energy={energy}, delivery={delivery}, active_speech={active_pct}%",
+    }
+
+
 def _analyze_voice_cues(wav_path):
     """Extract lightweight acoustic prosody/emotion cues from a 16kHz mono WAV using stdlib only."""
     try:
@@ -276,49 +385,254 @@ def _analyze_voice_cues(wav_path):
     except Exception:
         return ""
     samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
-    if len(samples) < 400: return ""
-    chunk = max(rate // 10, 1)
-    rms_vals = []
-    for i in range(0, len(samples), chunk):
-        seg = samples[i:i + chunk]
-        if seg: rms_vals.append(math.sqrt(sum(s * s for s in seg) / len(seg)))
-    active = [r for r in rms_vals if r > 350.0] or rms_vals
-    mean_rms = sum(active) / len(active)
-    var = sum((r - mean_rms) ** 2 for r in active) / len(active)
-    cv = math.sqrt(var) / max(mean_rms, 1.0)
-    zcr = sum(1 for a, b in zip(samples, samples[1:]) if (a >= 0) != (b >= 0)) / max(len(samples) - 1, 1)
-    energy = "soft/low energy" if mean_rms < 700 else ("loud/emphatic energy" if mean_rms > 2400 else "moderate energy")
-    delivery = "expressive/animated" if (cv > 0.55 or zcr > 0.14) else ("calm/steady" if cv < 0.35 else "natural")
-    active_pct = int(100 * sum(1 for r in rms_vals if r > 350.0) / max(len(rms_vals), 1))
-    dur = len(samples) / rate
-    return f"duration={dur:.1f}s, energy={energy}, delivery={delivery}, active_speech={active_pct}%"
+    return _analyze_samples(samples, rate)["tone"]
 
 
-def listen_with_cues(seconds=0, silence_sec=1.5, max_seconds=25, language=""):
-    """Record speech from the microphone and return {'text': str, 'tone': str}."""
+def _prepare_audio_for_stt(wav_path):
+    """Analyze raw mic audio, reject pure silence/noise, and normalize quiet speech before STT."""
+    with wave.open(str(wav_path), "rb") as wf:
+        rate = wf.getframerate() or 16000
+        raw = wf.readframes(wf.getnframes())
+    samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
+    stats = _analyze_samples(samples, rate)
+    peak = stats["peak"]
+    if peak < 160 or (stats["active_pct"] < 4 and peak < 400):
+        return False, stats
+    if 0 < peak < 18000:
+        gain = min(24.0, 20000.0 / peak)
+        if gain > 1.25:
+            norm = array.array("h", (max(-32767, min(32767, int(s * gain))) for s in samples))
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(rate); wf.writeframes(norm.tobytes())
+    return True, stats
+
+
+def _flush_stdin():
+    if not sys.stdin.isatty(): return
+    try:
+        import termios  # pylint: disable=import-outside-toplevel
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except Exception:
+        pass
+
+
+def _stop_proc_and_join(proc, reader):
+    """Terminate ffmpeg and wait for the process + reader thread BEFORE closing pipes (avoids CPython BufferedReader race)."""
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try: proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+    except Exception:
+        pass
+    reader.join(timeout=2)
+    err = ""
+    try:
+        if proc.stderr is not None:
+            raw_err = proc.stderr.read()
+            err = raw_err.decode("utf-8", "replace") if isinstance(raw_err, bytes) else str(raw_err or "")
+    except Exception:
+        pass
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            if stream is not None: stream.close()
+        except Exception:
+            pass
+    return err
+
+
+def _record_until_enter(out, src_args):
+    """Record 16kHz mono PCM until the user presses Enter (manual stop on user demand)."""
+    if not sys.stdin.isatty():
+        return _record_vad(out, src_args)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", *src_args, "-f", "s16le", "-ar", "16000", "-ac", "1", "pipe:1"]
+    last_err = ""
+    for attempt in range(2):
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        chunks = []
+        ready = threading.Event()
+        stop_ev = threading.Event()
+
+        def _reader(p=proc, ch=chunks, ev=ready, sev=stop_ev):
+            try:
+                while not sev.is_set():
+                    data = p.stdout.read(3200)
+                    if not data:
+                        break
+                    ch.append(data)
+                    ev.set()
+            except (ValueError, OSError):
+                pass
+            finally:
+                ev.set()
+
+        reader = threading.Thread(target=_reader, daemon=True)
+        reader.start()
+        ready.wait(timeout=4.0)
+        if not chunks:
+            stop_ev.set()
+            last_err = _stop_proc_and_join(proc, reader)
+            if attempt == 0:
+                time.sleep(0.35)
+                continue
+            raise RuntimeError(_mic_error(last_err))
+        _flush_stdin()
+        try:
+            input("🎙️  Listening... speak as long as you need, then press [Enter] when finished (Ctrl+C cancels): ")
+        finally:
+            stop_ev.set()
+            _stop_proc_and_join(proc, reader)
+        with wave.open(str(out), "wb") as wf:
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000); wf.writeframes(b"".join(chunks))
+        return True
+    raise RuntimeError(_mic_error(last_err))
+
+
+_MACOS_MIC_BUSY_SWIFT = r"""
+import CoreAudio
+import Foundation
+
+var deviceID = AudioDeviceID(0)
+var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+var addr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+)
+if AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &deviceID) == noErr && deviceID != kAudioObjectUnknown {
+    var running: UInt32 = 0
+    var runSize = UInt32(MemoryLayout<UInt32>.size)
+    var runAddr = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    if AudioObjectGetPropertyData(deviceID, &runAddr, 0, nil, &runSize, &running) == noErr {
+        print(running != 0 ? "BUSY" : "IDLE")
+        exit(0)
+    }
+}
+print("UNKNOWN")
+"""
+
+_MIC_THREAD_LOCK = threading.Lock()
+_CAPTURING = False
+
+
+def _ensure_mic_busy_bin():
+    bin_dir = settings.global_dir() / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(_MACOS_MIC_BUSY_SWIFT.encode("utf-8")).hexdigest()[:12]
+    src = bin_dir / "alf_mic_busy.swift"
+    exe = bin_dir / f"alf_mic_busy_{digest}"
+    if exe.is_file(): return exe
+    src.write_text(_MACOS_MIC_BUSY_SWIFT, encoding="utf-8")
+    r = subprocess.run(["swiftc", "-O", str(src), "-o", str(exe)], capture_output=True, text=True, timeout=60, check=False)
+    return exe if r.returncode == 0 and exe.is_file() else None
+
+
+def is_mic_busy_by_other():
+    """Return True if another process/app (e.g. Zoom/Teams/another Alf) currently holds the microphone."""
+    if _CAPTURING or is_speaking():
+        return True
+    if fcntl is not None:
+        lock_file = settings.global_dir() / "mic.lock"
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(lock_file, "a+", encoding="utf-8") as fh:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except BlockingIOError:
+                    return True
+        except Exception:
+            pass
+    if sys.platform == "darwin" and shutil.which("swiftc"):
+        try:
+            exe = _ensure_mic_busy_bin()
+            if exe:
+                r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=2, check=False)
+                if r.returncode == 0 and "BUSY" in (r.stdout or ""):
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+@contextlib.contextmanager
+def mic_lock(blocking=True):
+    """Cross-thread + cross-process microphone lock so Alf commands and service never collide."""
+    global _CAPTURING  # pylint: disable=global-statement
+    acquired = _MIC_THREAD_LOCK.acquire(blocking=blocking)
+    if not acquired:
+        raise BlockingIOError("microphone is busy")
+    fh = None
+    try:
+        if fcntl is not None:
+            lf = settings.global_dir() / "mic.lock"
+            lf.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(lf, "a+", encoding="utf-8")
+            flags = fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fh.fileno(), flags)
+        _CAPTURING = True
+        yield
+    finally:
+        _CAPTURING = False
+        if fh is not None:
+            try: fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except Exception: pass
+            try: fh.close()
+            except Exception: pass
+        _MIC_THREAD_LOCK.release()
+
+
+def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False):
+    """Record speech from the microphone and return {'text': str, 'tone': str}.
+    By default (seconds=0, auto_stop=False), records until the user presses Enter.
+    """
     out = Path(tempfile.gettempdir()) / "agent_listen.wav"
     need("ffmpeg")
     src_args = _mic_src_args()
     secs = float(seconds or 0)
-    if secs > 0:
-        print(f"🎙️  recording {secs:g}s... speak now")
-        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *src_args, "-t", str(secs), "-ar", "16000", "-ac", "1", str(out)],
-                           capture_output=True, text=True, check=False)
-        if r.returncode != 0: raise RuntimeError(_mic_error(r.stderr))
-    else:
-        if not _record_vad(out, src_args, silence_sec=silence_sec, max_seconds=max_seconds):
-            return {"text": "", "tone": ""}
+    with mic_lock(blocking=True):
+        if secs > 0:
+            if not quiet: print(f"🎙️  recording {secs:g}s... speak now")
+            r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *src_args, "-t", str(secs), "-ar", "16000", "-ac", "1", str(out)],
+                               capture_output=True, text=True, check=False)
+            if r.returncode != 0: raise RuntimeError(_mic_error(r.stderr))
+        elif auto_stop:
+            if not _record_vad(out, src_args, silence_sec=silence_sec, max_seconds=max_seconds):
+                if on_recorded: on_recorded()
+                return {"text": "", "tone": ""}
+        else:
+            if not _record_until_enter(out, src_args):
+                if on_recorded: on_recorded()
+                return {"text": "", "tone": ""}
+    if on_recorded: on_recorded()
+    ok, stats = _prepare_audio_for_stt(out)
+    if not ok:
+        return {"text": "", "tone": ""}
     text = transcribe_file(out, language or CFG.get("stt_lang") or os.getenv("STT_LANG", ""))
-    tone = _analyze_voice_cues(out) if text else ""
-    return {"text": text, "tone": tone}
+    low = text.strip().lower()
+    if low in _SILENCE_HALLUCINATIONS and (stats["peak"] < 600 or stats["active_pct"] < 8):
+        return {"text": "", "tone": ""}
+    return {"text": text, "tone": stats["tone"] if text else ""}
 
 
-def listen(seconds=0, silence_sec=1.5, max_seconds=25, language=""):
-    return listen_with_cues(seconds=seconds, silence_sec=silence_sec, max_seconds=max_seconds, language=language)["text"]
+def listen(seconds=0, silence_sec=1.5, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False):
+    return listen_with_cues(seconds=seconds, silence_sec=silence_sec, max_seconds=max_seconds, language=language, auto_stop=auto_stop, on_recorded=on_recorded, quiet=quiet)["text"]
 
 
 _SPEAK_LOCK = threading.Lock()
 _SPEAK_PROC = None
+
+
+def is_speaking():
+    with _SPEAK_LOCK:
+        proc = _SPEAK_PROC
+    return proc is not None and proc.poll() is None
 
 
 def clean_for_speech(text):

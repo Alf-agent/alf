@@ -1,6 +1,7 @@
 """The tool-calling loop, delegation and finish."""
 import json
 import re
+from . import rules
 from .agents import AGENTS
 from .cognition import _thinking, ui_result, ui_sub_done, ui_sub_start, ui_tool, ui_warn
 from .core import CFG, REG, as_list, client, safe, schema, tool
@@ -102,7 +103,11 @@ def _execute_tool(agent, call, messages, failed, indent):
             if _repeats(messages) >= 2:
                 blocked = "BLOCKED: stopped because the same failing call (" + name + ") was repeated. Last errors: " + last_errors(messages)
         else:
-            result = REG[name]["fn"](**args)
+            allowed, reason = rules.check_tool_permission(agent.name, name, args)
+            if not allowed:
+                result = f"ERROR: permission denied: {reason}"
+            else:
+                result = REG[name]["fn"](**args)
     except MissingDependency as error:
         PENDING.add(error.key); announce_missing(error.key)
         result = (f"MISSING_DEPENDENCY: '{error.key}' is not installed. Not retryable. Stop using this tool. "
@@ -117,17 +122,28 @@ def _execute_tool(agent, call, messages, failed, indent):
     return name, result, blocked
 
 
-def _finished_output(done, user_facing, said):
+_BOILERPLATE_FINISH = re.compile(
+    r"^(?:no deliverables\b|before replying,\s*verify|the request (?:is satisfied|was answered)\b)",
+    re.I,
+)
+
+
+def _finished_output(done, user_facing, said, last_answer=""):
     out = done.replace("DONE: ", "✅ ", 1).replace("BLOCKED: ", "⛔ ", 1)
     if user_facing and out.startswith("✅"):
         match = re.search(r"\nFiles: .*$", out, re.S)
         out = "✅ " + said + (match.group(0) if match else "")
+    elif out.startswith("✅") and last_answer:
+        body = re.sub(r"\nFiles: .*$", "", out[2:].strip(), flags=re.S).strip()
+        if not body or _BOILERPLATE_FINISH.search(body):
+            match = re.search(r"\nFiles: .*$", out, re.S)
+            out = "✅ " + last_answer + (match.group(0) if match else "")
     return out
 
 
 def loop(agent, messages, indent=""):
     tools = [schema(t) for t in agent.tools]
-    failed, nudges, done = set(), 0, None
+    failed, nudges, done, last_answer = set(), 0, None, ""
     for _ in range(CFG["max_steps"]):
         msg = _thinking(lambda: next(iter(client.chat.completions.create(model=CFG["model"], messages=messages, tools=tools, temperature=0.1).choices)).message, agent)
         messages.append(msg.model_dump(exclude_none=True))
@@ -136,6 +152,7 @@ def loop(agent, messages, indent=""):
         if not user_facing: _show_thought(msg, agent, indent)       # text written next to finish() is the answer itself, not a thought
         if not msg.tool_calls:
             text = re.sub(r"<think>.*?</think>", "", msg.content or "", flags=re.S).strip()
+            if len(text) >= 15: last_answer = text
             if agent.must_finish and nudges < 2:
                 nudges += 1
                 messages.append({"role": "user", "content": "Before replying, verify the deliverables and call finish(status, summary, files). "
@@ -148,5 +165,5 @@ def loop(agent, messages, indent=""):
             if blocked: done = blocked
             if name == "finish" and str(result).startswith(("DONE", "BLOCKED")): done = str(result)
         if done:
-            return _finished_output(done, user_facing, said)
+            return _finished_output(done, user_facing, said, last_answer)
     return "stopped: max steps reached"

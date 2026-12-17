@@ -1,6 +1,6 @@
 # Alf
 
-Alf is a local multi-agent assistant for the terminal. An orchestrator reads your request, plans it, and hands the work to specialist agents (coder, tester, reviewer, researcher, writer, designer, downloader) that use real tools: files, shell, web, documents, images, speech, video and animated scenes. It can also work with your own services (n8n, Gmail, Google Drive, websites, any REST API) through connections whose passwords and tokens the model never sees. It runs against [Ollama](https://ollama.com) or any OpenAI-compatible server, so your files and prompts stay on your machine unless you choose a cloud model.
+Alf is a local multi-agent assistant for the terminal. An orchestrator reads your request, plans it, and hands the work to specialist agents (coder, tester, reviewer, researcher, writer, designer, downloader) that use real tools: files, shell, web, documents, images, live camera vision, voice conversation, speech, video and animated scenes. It can also work with your own services (Figma, IMAP/SMTP email servers, n8n, Gmail, Google Drive, Google Calendar, GitHub, Slack, Notion, Linear, Jira, websites, any REST API) through connections whose passwords and tokens the model never sees. It runs against [Ollama](https://ollama.com) or any OpenAI-compatible server, so your files and prompts stay on your machine unless you choose a cloud model.
 
 ## Contents
 
@@ -8,6 +8,7 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Voice and camera](#voice-and-camera)
 - [Working while a task runs](#working-while-a-task-runs)
 - [Writing multi-line prompts](#writing-multi-line-prompts)
 - [Using other models (Gemini and more)](#using-other-models-gemini-and-more)
@@ -31,10 +32,11 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 - **Multi-line prompts**: Shift+Enter (after a one-time terminal setup), Esc then Enter, or just paste several lines.
 - **Other models as sub-agents**: say "use gemini to ..." and Alf delegates that work to the model, while the orchestrator stays in control.
 - **Plugins and MCP**: add your own tools with a small Python file, a pip package, or any MCP tool server.
-- **External services**: connect n8n, Gmail, Google Drive, websites and REST APIs with `/connect`. Credentials live in a vault and are added by Alf, never by the model.
+- **External services**: connect Figma, IMAP/SMTP email servers, Gmail, Google Drive, Google Calendar, GitHub, Slack, Notion, Linear, Jira, n8n, websites and REST APIs with `/connect` (or ask the orchestrator to set one up via `setup_connection`). Credentials live in a vault and are added by Alf, never by the model.
+- **Voice and camera**: talk hands-free with `/voice` (with spoken start/finish/response confirmations and acoustic tone cues), inspect your webcam with `/camera` (or `/voice --cam`) using local Ollama or cloud vision models with expression/emotion awareness, and toggle spoken replies with `/speak`.
 - **Memory**: working (current request), episodic (past requests and lessons), semantic (facts about you and your projects) and procedural (skills).
 - **Skills**: reusable playbooks stored as `SKILL.md`. You can write them, or Alf can propose one after solving something new (always with your approval).
-- **Guard rails**: file tools are confined to the workspace and cannot touch credential folders, shell commands and deletes ask first, writes to external services ask first, stored secrets are removed from everything a model receives, dependency installs come from a fixed allow-list, memory refuses to store secrets, plugins must be trusted before they run.
+- **Guard rails**: file tools are confined to the workspace and cannot touch credential folders, shell commands and deletes ask first, writes to external services ask first, stored secrets are removed from everything a model receives, dependency installs come from a fixed allow-list, memory refuses to store secrets, plugins must be trusted before they run, and uncached STT model downloads or remote audio/image uploads ask permission first.
 - **Media**: images (Stable Diffusion API compatible), text-to-speech, speech-to-text, narrated videos, procedural animated scenes (GIF/MP4) and background music.
 - **Documents**: Markdown, HTML, DOCX, PDF, spreadsheets, slides and charts; plain-text and config files such as `.gitignore` are written exactly as given.
 
@@ -44,7 +46,7 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 - A model server with tool calling, for example Ollama (`ollama pull qwen3:8b`)
 - `prompt_toolkit` for the multi-line prompt, Ctrl+J and the queue display (without it Alf falls back to a plain input line and says so)
 - Optional: `keyring` (stores secrets in the macOS Keychain instead of a file)
-- Optional system tools: `ffmpeg` (video, audio, music), `git`; macOS `say` or `piper` for speech
+- Optional system tools: `ffmpeg` (video, audio, music, microphone capture), `git`; macOS `say` or `piper` for speech; `swiftc` on macOS for native AVFoundation camera capture
 
 ## Install
 
@@ -67,6 +69,7 @@ Extras: `docs` (DOCX, XLSX, PPTX, PDF, charts), `web` (search, page parsing), `m
 ```bash
 alf -w ~/projects/my-app                     # interactive, workspace = that folder
 alf -w ~/projects/my-app "add a README and a .gitignore"    # one-shot
+alf --voice --camera                         # start directly in voice + camera mode
 python3 -m alf                               # same thing without the console command
 ```
 
@@ -77,6 +80,28 @@ Typical requests:
 - "make a sunset scene with a robot and put media/song.mp3 on it"
 - "use gemini to refactor src/utils.py"
 - "check my n8n workflows and tell me which are inactive" (after `/connect add`, see [Connecting external services](#connecting-external-services))
+
+## Voice and camera
+
+Alf can hear your voice, read your camera, consider vocal tone and facial expression cues, and speak answers aloud:
+
+| Command / Flag | What it does |
+|---|---|
+| `/voice` | Start a voice conversation. Alf speaks `"Hi, I started listening."`, records until you press **Enter** (user-controlled), speaks `"Finished listening."`, processes your prompt + vocal tone cues, prints and speaks the reply, and confirms `"Your request has been responded to."`. Say `"stop"` or press **Ctrl+C** to exit. |
+| `/voice --once` | Run a single voice turn and return to the text prompt. |
+| `/voice --cam` | Combine voice with a live camera snapshot (`+camera`) so Alf sees your surroundings and expression. |
+| `/voice --auto` or `/voice <sec>` | Auto-stop on trailing silence (`--auto`), or record for a fixed `<sec>` duration. |
+| `/service start [--cam]` / `alf --service` | Run Alf as an always-on wake-word service: responds only when called by **`alf`** or **`alfi`**, opens the camera when asked (`"Alf, open camera..."`), and yields the microphone automatically whenever another app (Zoom, Teams, etc.) or `/voice` is using it. |
+| `/service stop\|status\|install\|uninstall` | Control the background service or install/remove a macOS `launchd` LaunchAgent (`~/Library/LaunchAgents/com.alf.voice.plist`). |
+| `/camera [prompt]` (or `/see`) | Inform you that the camera is active, capture a frame (`~/.alf/last_camera.jpg`, native AVFoundation on macOS), analyze scene + apparent emotion/mood, and respond (and confirm). |
+| `/speak` | Toggle speaking replies aloud for typed prompts. |
+| `alf --voice`, `alf --camera`, `alf --speak` | CLI flags to start in voice mode, attach a camera frame to a one-shot task, or speak replies aloud. |
+
+Notes:
+
+- **Privacy & downloads**: Alf checks `/doctor` / STT readiness before opening the mic and asks permission before downloading an uncached Whisper model from Hugging Face or sending audio/images to any non-local server.
+- **Vision model**: If your active model (such as `qwen3:8b`) is text-only, `/camera` detects it via Ollama and guides you to pull a local vision model (such as `moondream`, `qwen3-vl:4b`, or `gemma3:4b`) or configure a cloud vision provider. Override anytime with `/settings set vision.model <model>`.
+- **Microphone & camera devices**: Virtual loopback drivers (e.g. Teams Audio, BlackHole) and macOS Screen Capture are skipped automatically; override with `/settings set mic_device <idx>` or `/settings set camera_device <idx>`.
 
 ## Working while a task runs
 
@@ -283,12 +308,12 @@ Alf can use tools from any [Model Context Protocol](https://modelcontextprotocol
 
 ## Connecting external services
 
-Use `/connect` to let Alf work with the services you already use: n8n and other automation or AI tools, Gmail, Google Drive and other storages, websites, and any REST API. You add a **connection** once. After that you ask in plain language, for example "list my unread emails" or "run my daily report workflow in n8n", and the agent calls the service for you.
+Use `/connect` to let Alf work with the services you already use: **Figma**, **IMAP/SMTP email servers**, **Gmail**, **Google Drive**, **Google Calendar**, **GitHub**, **Slack**, **Notion**, **Linear**, **Jira**, **n8n**, websites, and any REST API. You add a **connection** once (with `/connect add` or by asking Alf, which runs `setup_connection` using hidden terminal prompts). After that you ask in plain language, for example "list my unread emails", "check comments on my Figma file", or "run my daily report workflow in n8n", and the agent calls the service for you.
 
 ### How it works
 
-- You create connections yourself with `/connect`. The agents cannot add, change or read connections, and they have no tool that reveals a secret.
-- The agents get two tools: `connector_list` (what is available to them) and `connector_call` (call a service). Alf adds the credential to the request. The model only sees names, paths and results.
+- You create connections yourself with `/connect` (or approve `setup_connection`). Secrets are always entered directly into the vault in the terminal — never pasted into chat.
+- Agents get `connector_list` and `connector_call` for HTTP/REST/OAuth services (such as Figma, GitHub, Slack, Notion, Linear, Jira, Google APIs, n8n), plus `email_list`, `email_read`, and `email_send` for IMAP/SMTP email servers. Default grants include `orchestrator` and `researcher`.
 - Every connection has a policy: allowed host, allowed paths, read-only or ask-before-writing, a rate limit, and the list of agents that may use it.
 - Before every model call, Alf removes any stored secret value from the messages. Results from a service are cut to 6000 characters and marked `UNTRUSTED CONNECTOR OUTPUT`.
 - Every call is written to `~/.alf/audit.log`.
@@ -409,6 +434,23 @@ Alf asks for the token (hidden). If the token is already in an environment varia
 /vault set conn.my-n8n       # replace a stored API key (the vault name of connection my-n8n)
 ```
 
+**12. Figma.** Uses a Personal Access Token (`X-Figma-Token`) against `https://api.figma.com/v1/`:
+
+```text
+/connect add figma --preset figma
+❯ /connect test figma /v1/me
+❯ read the comments and frame structure of Figma file <file_key>
+```
+
+**13. Email servers (IMAP read + SMTP send).** Works with Gmail, Outlook/Office365, iCloud, Yahoo, Fastmail (hosts/ports inferred from your email address), or any custom `--imap` / `--smtp` server:
+
+```text
+/connect add workmail --preset email --user you@gmail.com --policy ask
+❯ /connect test workmail
+❯ list my 10 newest unread emails in workmail and summarize them
+❯ send an email via workmail to bob@example.com with subject "Status"
+```
+
 ### Command reference
 
 | Command | What it does |
@@ -426,7 +468,8 @@ Options of `/connect add`:
 
 | Option | Meaning |
 |---|---|
-| `--preset rest\|website\|n8n\|gmail\|drive` | defaults for URL, login style, allowed paths and policy (default `rest`) |
+| `--preset rest\|website\|n8n\|figma\|email\|gmail\|drive\|gcalendar\|github\|slack\|notion\|linear\|jira` | defaults for URL, login style, allowed paths and policy (default `rest`) |
+| `--imap HOST[:PORT]`, `--smtp HOST[:PORT]` | IMAP/SMTP server hosts for `--preset email` (auto-inferred for common providers) |
 | `--url <url>` | base URL of the service (`https` unless `--local`) |
 | `--auth none\|bearer\|header\|basic\|query\|oauth` | how the credential is sent |
 | `--header NAME`, `--param NAME`, `--user NAME` | header name, query parameter name, or user name for `header`, `query` and `basic` |
@@ -441,6 +484,59 @@ Options of `/connect add`:
 | `--client-id`, `--auth-url`, `--token-url`, `--revoke-url`, `--scope` | OAuth settings (the Google presets fill in the URLs; `--scope` can be repeated) |
 
 To change a connection, run `/connect add` again with the same name. Use `--secret vault:conn.<name>` to keep the stored secret.
+
+### Rules, constraints, and daily platforms (`rules.json`)
+
+To enforce strict tool/command/path permissions and list your daily email addresses and third-party platforms in one file, use `~/.alf/rules.json` (global) or `<workspace>/.alf/rules.json` (per-project). See [rules.sample.json](rules.sample.json) for the full sample format:
+
+```text
+/rules init        # creates ~/.alf/rules.json and ~/.alf/rules.sample.json
+/rules show        # inspect merged rules, wake words, constraints, and platforms
+/rules sample      # print and regenerate ~/.alf/rules.sample.json
+/rules sync        # register your non-placeholder platforms & emails into /connect (asks permission; reads secrets via vault/env)
+```
+
+Example `~/.alf/rules.json`:
+
+```json
+{
+  "version": 1,
+  "wake_words": ["alf", "alfi"],
+  "voice_service": {
+    "require_wake_word": true,
+    "avoid_mic_collision": true,
+    "chunk_seconds": 3,
+    "followup_seconds": 8,
+    "open_camera_on_camera_command": true,
+    "speak_replies": true
+  },
+  "constraints": {
+    "require_permission_for": ["shell", "write_file", "delete_path", "move_path", "camera", "external_read", "external_write", "email_send", "download", "install"],
+    "allowed_tools": [],
+    "denied_tools": [],
+    "blocked_paths": ["~/.ssh", "~/.aws", "~/.gnupg", "~/.alf"],
+    "blocked_commands": ["rm -rf /", "sudo ", "mkfs", "dd if="],
+    "never_auto_approve_in_service": true
+  },
+  "platforms": {
+    "personal-email": {
+      "preset": "email",
+      "user": "you@gmail.com",
+      "imap": "imap.gmail.com:993",
+      "smtp": "smtp.gmail.com:465",
+      "secret": "vault:conn.personal-email",
+      "policy": "ask"
+    },
+    "figma": {
+      "preset": "figma",
+      "secret": "vault:conn.figma",
+      "policy": "read"
+    }
+  }
+}
+```
+
+Alf enforces `constraints` before every tool call and never runs disallowed tools or unapproved commands (especially in `--service` mode, where auto-approve is disabled).
 
 ### Secrets and the vault
 
@@ -532,6 +628,10 @@ Edit from inside Alf instead of by hand:
 | `IMAGE_BACKEND` | `a1111` | `a1111` (Stable Diffusion WebUI API, Draw Things) or `openai` |
 | `IMAGE_URL` | `http://127.0.0.1:7860` | image server |
 | `IMAGE_MODEL`, `IMAGE_API_KEY` | empty, `none` | model and key for the image server |
+| `VISION_MODEL`, `VISION_URL`, `VISION_API_KEY` | empty | optional vision model override (also `/settings set vision.model <m>`) |
+| `STT_MODEL`, `STT_LANG`, `STT_URL`, `STT_API_KEY` | empty | Whisper model/language or optional remote STT endpoint (`/settings set stt.*`) |
+| `ALF_VOICE`, `ALF_SPEECH_RATE` | empty | macOS `say` / Piper voice name and speaking rate (`/settings set voice ...`) |
+| `CAMERA_DEVICE`, `MIC_DEVICE` | auto | override default camera or microphone device (`/settings set camera_device ...`) |
 | `AGENT_MEMORY_DIR` | `~/.agent_memory` | where memory and skills live |
 | `ALF_HOME` | `~/.alf` | settings, plugins, MCP, vault and connection configuration |
 | `ALF_SPLASH`, `ALF_BOX` | `1` | set to `0` for a one-line header or the plain prompt |
@@ -558,7 +658,11 @@ The image server is only checked when your request asks Alf to **create** an ima
 | `/memory`, `/memory add <fact>`, `/memory forget <id>`, `/memory clear <kind>` | inspect and edit memory |
 | `/skills`, `/skill new\|add\|show\|delete\|on\|off` | manage skills |
 | `/cog on\|off` | toggle think/act/reflect and memory |
-| `/ws <path>`, `/yes`, `/speak`, `/listen [sec]` | workspace, auto-approve, speech |
+| `/ws <path>`, `/yes`, `/speak` | workspace, auto-approve, read replies aloud |
+| `/voice [--cam] [--once] [--auto] [sec]` | hands-free voice conversation (press Enter to stop recording; say `stop` or Ctrl+C to exit) |
+| `/service [status\|start\|stop\|install\|uninstall]` | always-on wake-word (`alf` / `alfi`) voice & camera service (yields mic when busy) |
+| `/rules [show\|init\|sample\|sync]` | inspect/create `~/.alf/rules.json`, print sample format, sync platforms |
+| `/camera [prompt]` (or `/see`) | capture camera frame, read scene + user emotion, and respond |
 | `/rtl auto\|native\|shape\|off`, `/clear` | Persian/Arabic display mode, clear the screen |
 | `/reset`, `/splash`, `/help`, `/exit` | reset the conversation, splash, help, quit |
 
@@ -597,6 +701,7 @@ Matching skills are added to the request automatically. Skills contain instructi
 | Path | Content |
 |---|---|
 | `~/.alf/settings.json` | global settings, models and token references (mode 600) |
+| `~/.alf/rules.json`, `~/.alf/rules.sample.json` | constraints, wake words, and daily email/platform definitions (and sample format) |
 | `<workspace>/.alf/settings.json` | project settings (overrides global) |
 | `~/.alf/vault.json` | names of stored secrets; the values too when the macOS Keychain (`keyring`) is not available (mode 600) |
 | `~/.alf/connectors.json` | your connections: hosts, paths, policy, references to secrets (never secrets) |
@@ -614,7 +719,7 @@ Matching skills are added to the request automatically. Skills contain instructi
 |---|---|
 | `alf/core.py` | config, client, workspace root, tool registry |
 | `alf/settings.py` | settings files, models and tokens, `/model` and `/settings` |
-| `alf/fs.py`, `web.py`, `docs.py`, `media.py`, `scene.py`, `music.py` | tools |
+| `alf/fs.py`, `web.py`, `docs.py`, `media.py`, `camera.py`, `scene.py`, `music.py` | tools (files, web, docs, speech/audio/video, camera vision, scenes, music) |
 | `alf/agents.py` | orchestrator and specialist agents |
 | `alf/memory.py`, `reasoning.py`, `cognition.py` | memory, think/act/reflect, memory commands, terminal UI |
 | `alf/runner.py` | tool-calling loop and delegation |
@@ -623,7 +728,8 @@ Matching skills are added to the request automatically. Skills contain instructi
 | `alf/models.py` | other models as sub-agents |
 | `alf/plugins.py` | plugins, pip entry points, MCP client |
 | `alf/vault.py` | secret storage, references, redaction before model calls, protected folders, `/vault` |
-| `alf/connectors.py` | external services: policy, OAuth, `connector_call`, audit log, `/connect` |
+| `alf/connectors.py`, `email_conn.py` | external services: policy, OAuth, `connector_call`, IMAP/SMTP email, audit log, `/connect` |
+| `alf/rules.py`, `service.py` | constraints/rules & platform sync (`/rules`), always-on wake-word & camera service (`/service`, `--service`) |
 | `alf/deps.py`, `preflight.py` | dependencies and pre-flight checks |
 | `alf/ui.py`, `cli.py` | splash, REPL, entry point |
 

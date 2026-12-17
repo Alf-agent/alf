@@ -10,20 +10,20 @@ import urllib.request
 from pathlib import Path
 
 from .agents import AGENTS, ORCH
-from .camera import analyze_image, capture_frame, list_cameras
+from .camera import capture_frame, list_cameras, observe_user_camera
 from .cognition import _cog_command, ui_ack, ui_answer, ui_banner, ui_error, ui_prompt, ui_warn
 from .core import set_root, CFG, ROOT, client
 from .deps import DEPS, PENDING, have, install_hint, install_package, stt_key
 from .fs import _ui_command
-from .media import ensure_stt_ready, has_stt, listen, speak, stop_speaking, wait_speaking
+from .media import default_mic, ensure_stt_ready, has_stt, list_mics, listen_with_cues, speak, stop_speaking, wait_speaking
 from .preflight import preflight
-from . import reasoning, settings
+from . import reasoning, service, settings
 from .reasoning import think_act_reflect
 from .runner import delegate
 from .ui import splash
 from .settings import handle_command as _settings_command, use_model_cli as _settings_use
 
-for _m in ['deps', 'fs', 'web', 'docs', 'media', 'camera', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'vault', 'plugins', 'connectors', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
+for _m in ['deps', 'fs', 'web', 'docs', 'media', 'camera', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'vault', 'plugins', 'connectors', 'rules', 'service', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
 
 def doctor():
     r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True, check=False)
@@ -35,6 +35,8 @@ def doctor():
     for b in ("say", "piper"): print(f"{b:18}", shutil.which(b) or "not found (TTS needs macOS say or piper)")
     cams = list_cameras()
     print("cameras:          ", ", ".join(f"[{d}] {lbl}" for d, lbl in cams) if cams else "none detected (or ffmpeg missing)")
+    mics = list_mics()
+    print("microphones:      ", (", ".join(f"[{d}] {lbl}" for d, lbl in mics) + f" (active: {default_mic()})") if mics else f"default ({default_mic()})")
     print("vision model:     ", CFG.get("vision_model") or "auto (uses active or detected vision model)")
     pips = [DEPS[k][1] for k in missing if DEPS[k][0] == "pip" and k not in ("mlx_whisper", "faster_whisper")]
     if pips: print("\ninstall all missing Python packages at once:\n  " + " ".join([sys.executable, "-m", "pip", "install", *pips]) + "\n  or inside the agent: /install")
@@ -60,10 +62,11 @@ HELP = """commands:
   @name <text>      talk to one sub-agent: @coder @tester @reviewer @researcher @writer @designer @downloader
   /tools            show which tools each agent has
   /install [name]   install missing dependencies (asks approval for each); no name = everything that was reported missing
-  /listen [sec]     speak your task (mic -> Whisper -> orchestrator); omit sec for auto-silence stop
   /speak            toggle reading replies aloud
-  /voice [--cam] [sec]  hands-free voice conversation loop (Ctrl+C or say 'stop' to exit)
+  /voice [--cam] [--once] [--auto] [sec]  voice conversation (press Enter to finish speaking; Ctrl+C or say 'stop' to exit)
+  /service [status|start|stop|install|uninstall]  always-on wake-word ('alf'/'alfi') voice & camera service
   /camera [prompt]  capture a camera frame and describe or act on it (alias: /see)
+  /rules [show|init|sample|sync]  constraints, rules, and daily platforms/emails config
   /ws <path>        change workspace
   /model            list models; /model <name> switches (a new model asks for URL and token);  /model add|token|default|remove
   /settings         show settings; /settings set <key> <value> [--workspace]   (files: ~/.alf/settings.json, <workspace>/.alf/settings.json)
@@ -141,35 +144,68 @@ def _run_task(line, msgs):
     return msgs
 
 
-def _capture_camera_note(question):
+def _build_multimodal_prompt(prompt, cam_obs="", voice_tone=""):
+    """Combine user prompt with camera visual/emotion observation and voice tone cues for the model."""
+    parts = []
+    if cam_obs:
+        parts.append(f"[Live camera observation & user emotion]\n{cam_obs}")
+    if voice_tone:
+        parts.append(f"[Voice tone & emotion cues]\n{voice_tone}")
+    if not parts:
+        return prompt
+    parts.append(
+        "[Instruction]\nUnderstand both the user's request and their apparent emotion/tone from the camera and/or voice cues, "
+        "and answer directly, empathetically, and concisely."
+    )
+    parts.append(f"User prompt: {prompt}")
+    return "\n\n".join(parts)
+
+
+def _capture_camera_note(question=""):
+    print("  📷 Camera active — I can see you.")
+    if CFG["speak"]:
+        speak("I can see you through the camera.", wait=False)
     img = settings.global_dir() / "last_camera.jpg"
     capture_frame(img)
     print(f"  📷 captured frame: {str(img).replace(str(Path.home()), '~', 1)}")
-    return analyze_image(img, question)
+    return observe_user_camera(img, question)
+
+
+def _confirm_responded(speak_reply=False, reply="", force_speak=False):
+    print("  ✓ Confirmed: your request has been responded to.")
+    if speak_reply and (force_speak or CFG["speak"]):
+        if reply:
+            speak(reply, wait=True)
+        speak("Your request has been responded to.", wait=True)
 
 
 def _camera_command(line, msgs):
     _, _, prompt = line.partition(" ")
     prompt = prompt.strip()
+    sess = sys.modules.get(__package__ + ".session")
+    target_msgs = sess.HISTORY if sess else msgs
     ui_ack()
-    if not prompt:
-        ans = _capture_camera_note("Describe accurately what is visible in this webcam photo (people, objects, text, colors, setting). Be direct and factual.")
-        ui_answer(ans)
-        if CFG["speak"]: speak(ans)
-        return msgs
     obs = _capture_camera_note(prompt)
-    augmented = f"[Live camera observation for this request: {obs}]\n\nUser request: {prompt}"
-    return _run_task(augmented, msgs)
+    print("  ✓ Camera received — processing your request and visual emotion...")
+    user_req = prompt or "Describe what you see on camera, note my apparent expression or emotion, and greet or help me appropriately."
+    task = _build_multimodal_prompt(user_req, cam_obs=obs)
+    if sess and (sess.STATE.get("job") is not None or not sess._Q.empty()):  # pylint: disable=protected-access
+        return _run_task(task, msgs)
+    reply = _run_sync_task(task, target_msgs, raw_prompt=user_req)
+    wait_speaking()
+    ui_answer(reply)
+    _confirm_responded(speak_reply=True, reply=reply)
+    return msgs
 
 
-def _run_sync_task(task, msgs):
-    note = preflight(task)
+def _run_sync_task(task, msgs, raw_prompt=None):
+    note = preflight(raw_prompt if raw_prompt is not None else task)
     if note is None: return "cancelled"
     msgs.append({"role": "user", "content": task + note})
-    return reasoning.think_act_reflect(ORCH, msgs, task)
+    return reasoning.think_act_reflect(ORCH, msgs, raw_prompt or task)
 
 
-def _voice_loop(msgs, use_cam=False, seconds=0):
+def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
     sess = sys.modules.get(__package__ + ".session")
     if sess and (sess.STATE.get("job") is not None or not sess._Q.empty()):  # pylint: disable=protected-access
         ui_warn("wait for running/queued tasks to finish before starting /voice")
@@ -192,40 +228,69 @@ def _voice_loop(msgs, use_cam=False, seconds=0):
     prev_speak = CFG["speak"]
     CFG["speak"] = True
     print(f"🎙️  voice mode ON{' (+camera)' if use_cam else ''} — say 'stop' or press Ctrl+C to exit")
-    prompt_cue = "Hi, I am listening."
+    prompt_cue = "Hi, I am watching the camera and started listening." if use_cam else "Hi, I started listening."
+
+    def _on_recorded():
+        print("✓ Finished listening.")
+        speak("Finished listening.", wait=True)
+
     try:
         while True:
-            if prompt_cue:
-                print(f"🔊 {prompt_cue}")
-                speak(prompt_cue, wait=True)
-                prompt_cue = ""
+            print(f"🔊 {prompt_cue}")
+            speak(prompt_cue, wait=True)
             try:
-                heard = listen(seconds=seconds)
+                heard_info = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded)
             except KeyboardInterrupt:
                 print()
                 break
+            except Exception as e:
+                ui_warn(f"microphone issue: {e}")
+                if once:
+                    break
+                if sys.stdin.isatty() and input("  press [Enter] to retry listening, or type q to exit voice mode: ").strip().lower() == "q":
+                    break
+                prompt_cue = "I started listening again."
+                continue
+            heard = heard_info.get("text", "")
+            tone = heard_info.get("tone", "")
             if not heard:
-                print("  (no speech detected — still listening, or press Ctrl+C to exit)")
+                print("  (no clear speech detected — try speaking closer to the mic, or check /doctor)")
+                if once:
+                    break
+                prompt_cue = "I am watching the camera and listening." if use_cam else "I started listening again."
                 continue
             print("🎙️  you:", heard)
+            if tone:
+                print("  🎭 voice cues:", tone)
             if heard.strip().lower().rstrip(".!?") in ("stop", "exit", "quit", "bye", "goodbye", "stop listening"):
                 speak("Goodbye.", wait=True)
                 break
-            print("🔊 Voice received, working on it.")
-            speak("Voice received, working on it.", wait=False)
-            task = heard
-            if use_cam:
+            ack_cue = "Voice and camera received, working on your request." if use_cam else "Voice received, working on your request."
+            print(f"🔊 {ack_cue}")
+            speak(ack_cue, wait=False)
+            obs = ""
+            cam_active = use_cam or service.wants_camera(heard)
+            if cam_active:
+                if not use_cam and service.is_bare_camera_open(heard):
+                    print("📷 Opening camera — I can see you. Speak your order now.")
+                    speak("Camera is open and I can see you. Speak your order now.", wait=True)
+                    follow = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded)
+                    if follow.get("text"):
+                        heard = follow["text"]
+                        tone = follow.get("tone", "") or tone
                 try:
                     obs = _capture_camera_note(heard)
-                    task = f"[Live camera observation: {obs}]\n\n{heard}"
                 except Exception as e:
                     ui_warn(f"camera skipped: {e}")
+            task = _build_multimodal_prompt(heard, cam_obs=obs, voice_tone=tone)
             ui_ack()
-            reply = _run_sync_task(task, target_msgs)
+            reply = _run_sync_task(task, target_msgs, raw_prompt=heard)
             wait_speaking()
             ui_answer(reply)
-            if CFG["speak"]: speak(reply, wait=True)
-            prompt_cue = "I am listening."
+            _confirm_responded(speak_reply=True, reply=reply, force_speak=True)
+            if once:
+                break
+            prompt_cue = "I am watching the camera and started listening." if use_cam else "I started listening."
     finally:
         stop_speaking()
         CFG["speak"] = prev_speak
@@ -235,16 +300,10 @@ def _voice_loop(msgs, use_cam=False, seconds=0):
 def _voice_command(line, msgs):
     parts = line.split()[1:]
     use_cam = "--cam" in parts or "--camera" in parts
+    auto_stop = "--auto" in parts
+    once = "--once" in parts
     sec_vals = [int(p) for p in parts if p.isdigit()]
-    _voice_loop(msgs, use_cam=use_cam, seconds=sec_vals[0] if sec_vals else 0)
-
-
-def _listen_command(line):
-    if line.split()[0] != "/listen": return line
-    parts = line.split()
-    heard = listen(int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0)
-    print("🎙️  heard:", heard or "(nothing heard)")
-    return heard
+    _voice_loop(msgs, use_cam=use_cam, seconds=sec_vals[0] if sec_vals else 0, auto_stop=auto_stop, once=once)
 
 
 def repl(start_voice=False, voice_cam=False):
@@ -261,8 +320,6 @@ def repl(start_voice=False, voice_cam=False):
         except (EOFError, KeyboardInterrupt): print(); break
         if not line: continue
         try:
-            line = _listen_command(line)
-            if not line: continue
             if line in ("/exit", "/quit", "exit"): break
             msgs, handled = _handle_command(line, msgs)
             if not handled: msgs = _run_task(line, msgs)
@@ -281,17 +338,23 @@ def main():
     ap.add_argument("--speak", action="store_true", help="speak replies aloud")
     ap.add_argument("--camera", action="store_true", help="attach a live camera snapshot")
     ap.add_argument("--voice", action="store_true", help="start in hands-free voice conversation mode")
+    ap.add_argument("--service", "--daemon", action="store_true", dest="service", help="run always-on wake-word ('alf'/'alfi') voice & camera service")
     a = ap.parse_args()
     set_root(Path(a.workspace).expanduser().resolve()); ROOT.mkdir(parents=True, exist_ok=True); CFG["yes"] = a.yes
     if a.speak: CFG["speak"] = True
     if a.model: _settings_use(a.model)
+    if a.service:
+        service.run_service(use_cam=a.camera, foreground=True)
+        return
     if a.task:
-        _t = " ".join(a.task)
-        if a.camera:
-            _t = f"[Live camera observation: {_capture_camera_note(_t)}]\n\n{_t}"
-        _n = preflight(_t)
+        _raw = " ".join(a.task)
+        _t = _build_multimodal_prompt(_raw, cam_obs=_capture_camera_note(_raw)) if a.camera else _raw
+        _n = preflight(_raw)
         if _n is None: sys.exit("cancelled")
-        reply = reasoning.think_act_reflect(ORCH, [{"role": "system", "content": ORCH.system}, {"role": "user", "content": _t + _n}], _t)
+        reply = reasoning.think_act_reflect(ORCH, [{"role": "system", "content": ORCH.system}, {"role": "user", "content": _t + _n}], _raw)
         print(reply)
-        if CFG["speak"]: speak(reply, wait=True)
+        if a.camera:
+            _confirm_responded(speak_reply=True, reply=reply)
+        elif CFG["speak"]:
+            speak(reply, wait=True)
     else: repl(start_voice=a.voice, voice_cam=a.camera)
