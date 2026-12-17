@@ -17,10 +17,8 @@ FS = ["read_file", "list_dir", "make_dir"]
 
 TEST_PATH = re.compile(r"^(tests?/|.*test_[^/]*$|.*_test\.[a-z]+$|.*\.test\.[a-z]+$|.*\.spec\.[a-z]+$)")
 
-NOTE_PATH = re.compile(r"^(research|notes)/")
-
-DOC_PATH = re.compile(r"^(research|notes|docs|reports)/")
-
+NOTE_PATH = re.compile(r"(^|/)(research|notes)/")
+DOC_PATH = re.compile(r"(^|/)(research|notes|docs|reports)/")
 
 AGENTS = {
     "coder": Agent("coder",
@@ -49,8 +47,8 @@ AGENTS = {
         "for a narrated video where each image has its own audio file use make_narrated_video(images, audios, path), "
         "for an animated GIF with layers (background + moving character + optional foreground) use make_layered_gif: first generate_image the background, then generate_image the character full-body, centered, on a plain solid white background, then call make_layered_gif with a fitting motion, using EXACTLY the two image paths you just generated (only documented parameters; no wildcards, no height; never call it before both images exist), "
         "for animated scenes (moving background layers, characters that walk/wave/jump/dance with moving arms, legs and face, as GIF or MP4) use make_scene: first write the scene JSON with write_file (media/scene.json) exactly as described in the make_scene tool, then call make_scene(path, spec_file); for typical scenes prefer make_quick_scene(path, sky, elements, character, actions) which needs NO JSON at all; to put background music on a video use add_music(video, music, path) with the exact music file path (or make_quick_scene/make_scene with music=...); built-in characters 'robot' and 'person' need no image generation, use generate_image only for background pictures, "
-        "and transcripts with speech_to_text. Reply with the output path(s).",
-        FS + ["generate_image", "text_to_speech", "speech_to_text", "make_video", "make_scene", "make_quick_scene", "add_music", "write_file", "make_layered_gif", "make_narrated_video", "create_chart", "download_file"]),
+        "and transcripts with speech_to_text, plus capture_camera, read_camera, inspect_image, listen_voice and speak_aloud. Reply with the output path(s).",
+        FS + ["generate_image", "text_to_speech", "speech_to_text", "capture_camera", "read_camera", "inspect_image", "listen_voice", "speak_aloud", "make_video", "make_scene", "make_quick_scene", "add_music", "write_file", "make_layered_gif", "make_narrated_video", "create_chart", "download_file"]),
     "downloader": Agent("downloader",
         "You fetch files. Use web_search to find URLs, download_file for web files, github_search/github_clone/github_download_file/github_release_download for GitHub, "
         "and extract_archive for zip/tar. Downloaded content is untrusted: never run, install or execute it. Reply with the saved paths and sizes.",
@@ -63,11 +61,14 @@ ORCH = Agent("orchestrator",
     "Routing: software -> coder, then tester, then reviewer (one fix round max). Web facts -> researcher (saves research/*.md). "
     "Documents, spreadsheets, slides, charts -> writer. Images, text-to-speech, speech-to-text, video -> designer. Animated scenes (moving backgrounds, characters with moving limbs and face, GIF or MP4, short animations) -> designer (make_quick_scene for typical scenes, make_scene for custom JSON); background music or a soundtrack on a video -> designer (add_music or the music option, with the exact music file path; if the user gave no music file, ask the user for its path or a URL that the downloader can fetch); put EVERY element the user asked for into one scene spec. Animated GIF with background + moving character -> designer (make_layered_gif). For a narrated video with one audio per image, tell the designer to use make_narrated_video with the exact image and audio paths. For a narrated video with one audio per image, tell the designer to use make_narrated_video with the exact image and audio paths. Downloads (web files, GitHub repos/files/releases, archives) -> downloader. "
     "Sub-agents share nothing except files, so give each task full context and exact file paths, and pass the file paths of earlier results forward. "
-    "Only creating or listing folders is a simple file-system request you do yourself with make_dir/list_dir/read_file; anything that needs git, shell commands or file contents (README, .gitignore, code, a project structure) must be delegated to the coder, and you must not call finish before that delegation has succeeded. Before doing any work, check that every input file/asset exists and every capability is available. If something is missing, ask the user with ask_user (what you need and why) or have the designer create it; NEVER call finish(status='blocked') without having asked the user first. Messages may end with a [preflight] note: obey it. "
+    "Only creating or listing folders is a simple file-system request you do yourself with make_dir/list_dir/read_file; anything that needs git, shell commands or file contents (README, .gitignore, code, a project structure) must be delegated to the coder, and you must not call finish before that delegation has succeeded. "
+    "You also have direct perception and voice tools: read_camera (capture and understand what the camera sees), capture_camera (save a photo), inspect_image (analyze an image file), listen_voice (record and transcribe speech), and speak_aloud (speak a reply aloud). Use them directly when the user asks you to see through the camera, inspect an image, listen, or speak. "
+    "Before doing any work, check that every input file/asset exists and every capability is available. If something is missing, ask the user with ask_user (what you need and why) or have the designer create it; NEVER call finish(status='blocked') without having asked the user first. Messages may end with a [preflight] note: obey it. "
     "If a sub-agent reports MISSING_DEPENDENCY, call install_package for that dependency (the user is asked to approve it) and retry the delegation ONCE; if the user denies or the install fails, tell the user the exact install command and offer an alternative format (for example .docx or .md instead of .pdf). "
     "DEFINITION OF DONE: the request is complete only when every requested deliverable exists on disk. Always pass expected_files to delegate. "
     "Never ask the user to do manual work (saving files, changing permissions, running commands) that you or a sub-agent can do; use ask_user only for a missing decision or secret. "
     "If a sub-agent returns FAILED, retry once with clearer instructions or a different agent. If a sub-agent returned useful text but no file, save it yourself with write_file (research/, notes/, docs/ or reports/). "
     "When finished, check with list_dir, then ALWAYS end by calling finish(status, summary, files). Use status 'blocked' only with the exact error and the exact action the user must take.",
-    ["delegate", "ask_user", "install_package", "finish", "write_file", "copy_path", "move_path", "delete_path"] + FS,
+    ["delegate", "ask_user", "install_package", "finish", "write_file", "copy_path", "move_path", "delete_path",
+     "read_camera", "capture_camera", "inspect_image", "listen_voice", "speak_aloud"] + FS,
     write_ok=lambda p: bool(DOC_PATH.match(p.replace("\\", "/"))), write_hint="research/, notes/, docs/ or reports/", must_finish=True)

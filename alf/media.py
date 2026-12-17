@@ -1,16 +1,24 @@
 """Images, speech, video and GIF tools."""
+import array
 import base64
 import json
+import math
 import os
+import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
+import wave
 from pathlib import Path
-from .core import CFG, ROOT, as_list, safe, tool
-from .deps import MissingDependency, need, stt_key
+from openai import OpenAI
+from . import settings
+from .core import CFG, ROOT, as_list, confirm, safe, tool
+from .deps import MissingDependency, have, need, stt_key
 from .fs import write_file
 
 # ---------------------------------------------------------------- media
@@ -77,20 +85,113 @@ def text_to_speech(text, path, voice=""):
     return f"created audio {out.relative_to(ROOT)}"
 
 
-def transcribe_file(p, language=""):
+_APPROVED_STT_MODELS = set()
+_APPROVED_REMOTE_STT = set()
+
+
+def _is_stt_cached(model_id, backend):
+    p = Path(str(model_id)).expanduser()
+    if p.exists(): return True
+    repo_id = model_id if "/" in str(model_id) else (f"Systran/faster-whisper-{model_id}" if backend == "faster_whisper" else str(model_id))
     try:
+        from huggingface_hub import snapshot_download  # pylint: disable=import-outside-toplevel
+        snapshot_download(repo_id, local_files_only=True)
+        return True
+    except ImportError:
+        hf_home = Path(os.getenv("HF_HOME", Path.home() / ".cache" / "huggingface")).expanduser()
+        snap_dir = hf_home / "hub" / ("models--" + repo_id.replace("/", "--")) / "snapshots"
+        return snap_dir.is_dir() and any(snap_dir.iterdir())
+    except Exception:
+        return False
+
+
+def _ensure_stt_model_permission(model_id, backend):
+    if model_id in _APPROVED_STT_MODELS or _is_stt_cached(model_id, backend):
+        return model_id
+    if not sys.stdin.isatty():
+        raise RuntimeError(
+            f"STT model '{model_id}' is not cached locally and will not be downloaded without permission. "
+            "Run interactively to approve downloading it or set STT_MODEL to a local model path."
+        )
+    print(f"\n⚠ STT model '{model_id}' ({backend}) is not cached locally.")
+    print("  To run speech-to-text, Alf needs your permission to download weights from Hugging Face (audio stays local).")
+    if backend == "mlx_whisper" and model_id != "mlx-community/whisper-small-mlx":
+        print(f"  1) Download '{model_id}' (~1.6 GB)")
+        print("  2) Download smaller 'mlx-community/whisper-small-mlx' (~500 MB)")
+        print("  3) Cancel (do not download)")
+        ans = input("  choose 1-3 [3]: ").strip()
+        if ans == "1":
+            _APPROVED_STT_MODELS.add(model_id)
+            return model_id
+        if ans == "2":
+            chosen = "mlx-community/whisper-small-mlx"
+            CFG["stt_model"] = chosen
+            _APPROVED_STT_MODELS.add(chosen)
+            return chosen
+        raise RuntimeError("cancelled by user (STT model download was not approved)")
+    if confirm(f"Download STT model '{model_id}' from Hugging Face into local cache?"):
+        _APPROVED_STT_MODELS.add(model_id)
+        return model_id
+    raise RuntimeError("cancelled by user (STT model download was not approved)")
+
+
+def ensure_stt_ready():
+    """Verify STT is installed and any uncached model download is approved before listening."""
+    if have("mlx_whisper"):
+        m = str(CFG.get("stt_model") or os.getenv("STT_MODEL", "mlx-community/whisper-large-v3-turbo"))
+        return _ensure_stt_model_permission(m, "mlx_whisper")
+    if have("faster_whisper"):
+        m = str(CFG.get("stt_model") or os.getenv("STT_MODEL", "small"))
+        return _ensure_stt_model_permission(m, "faster_whisper")
+    stt_url = str(CFG.get("stt_url") or os.getenv("STT_URL") or "").strip()
+    if stt_url:
+        if not settings.is_local(stt_url) and stt_url not in _APPROVED_REMOTE_STT:
+            if not confirm(f"Send recorded microphone audio to remote STT server {stt_url}?"):
+                raise RuntimeError("cancelled by user (remote STT not approved)")
+            _APPROVED_REMOTE_STT.add(stt_url)
+        return stt_url
+    raise MissingDependency(stt_key())
+
+
+def _transcribe_remote(p, language=""):
+    stt_url = str(CFG.get("stt_url") or os.getenv("STT_URL") or "").strip()
+    if not stt_url: return None
+    if not settings.is_local(stt_url) and stt_url not in _APPROVED_REMOTE_STT:
+        if not confirm(f"Send audio file to remote STT server {stt_url}?"):
+            raise RuntimeError("cancelled by user (remote STT not approved)")
+        _APPROVED_REMOTE_STT.add(stt_url)
+    stt_key_val = str(CFG.get("stt_key") or os.getenv("STT_API_KEY") or "").strip()
+    c = OpenAI(base_url=stt_url, api_key=stt_key_val or "none", timeout=120, max_retries=1)
+    model = str(CFG.get("stt_model") or os.getenv("STT_MODEL", "whisper-1")).strip() or "whisper-1"
+    with open(p, "rb") as fh:
+        kw = {"model": model, "file": fh}
+        if language: kw["language"] = language
+        r = c.audio.transcriptions.create(**kw)
+    return (getattr(r, "text", None) or "").strip()
+
+
+def has_stt():
+    if have("mlx_whisper") or have("faster_whisper"): return True
+    return bool(str(CFG.get("stt_url") or os.getenv("STT_URL") or "").strip())
+
+
+def transcribe_file(p, language=""):
+    lang = (language or CFG.get("stt_lang") or os.getenv("STT_LANG", "")).strip()
+    if have("mlx_whisper"):
         import mlx_whisper
         need("ffmpeg")
-        kw = {"path_or_hf_repo": os.getenv("STT_MODEL", "mlx-community/whisper-large-v3-turbo")}
-        if language: kw["language"] = language
+        repo = _ensure_stt_model_permission(str(CFG.get("stt_model") or os.getenv("STT_MODEL", "mlx-community/whisper-large-v3-turbo")), "mlx_whisper")
+        kw = {"path_or_hf_repo": repo}
+        if lang: kw["language"] = lang
         return mlx_whisper.transcribe(str(p), **kw)["text"].strip()
-    except ImportError: pass
-    try:
+    if have("faster_whisper"):
         from faster_whisper import WhisperModel
-        segs, _ = WhisperModel(os.getenv("STT_MODEL", "small"), compute_type="int8").transcribe(str(p), language=language or None)
+        m = _ensure_stt_model_permission(str(CFG.get("stt_model") or os.getenv("STT_MODEL", "small")), "faster_whisper")
+        segs, _ = WhisperModel(m, compute_type="int8").transcribe(str(p), language=lang or None)
         return " ".join(s.text.strip() for s in segs)
-    except ImportError:
-        raise MissingDependency(stt_key())
+    remote = _transcribe_remote(p, lang)
+    if remote is not None: return remote
+    raise MissingDependency(stt_key())
 
 
 @tool("Transcribe speech from an audio or video file to text (local Whisper). Optionally saves the transcript to a .txt file.",
@@ -98,23 +199,218 @@ def transcribe_file(p, language=""):
       save_to=("string", "Transcript output path, e.g. docs/transcript.txt (optional)", False))
 def speech_to_text(audio, language="", save_to=""):
     try: text = transcribe_file(safe(audio), language)
+    except MissingDependency: raise
     except Exception as e: return f"ERROR: {e}"
     if save_to: write_file(save_to, text)
     return (f"transcript saved to {save_to}\n" if save_to else "") + text[:4000]
 
 
-def listen(seconds=8):
+def _mic_src_args():
+    dev = str(CFG.get("mic_device") or os.getenv("MIC_DEVICE", "")).strip()
+    if sys.platform == "darwin":
+        if not dev: dev = ":0"
+        elif ":" not in dev: dev = ":" + dev
+        return ["-f", "avfoundation", "-i", dev]
+    if sys.platform.startswith("linux"):
+        return ["-f", "pulse", "-i", dev or "default"]
+    return ["-f", "dshow", "-i", f"audio={dev}" if dev else "audio=default"]
+
+
+def _mic_error(stderr):
+    hint = " (allow microphone access for your terminal; list devices: ffmpeg -f avfoundation -list_devices true -i '')" if sys.platform == "darwin" else ""
+    return f"recording failed{hint}: {(stderr or '')[-300:]}"
+
+
+def _record_vad(out, src_args, silence_sec=1.5, max_seconds=25):
+    """Record 16kHz mono PCM until trailing silence after speech, Enter key, or max_seconds."""
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", *src_args, "-f", "s16le", "-ar", "16000", "-ac", "1", "pipe:1"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    chunk_bytes = 3200  # 100ms @ 16kHz * 2 bytes
+    max_chunks = max(int(max_seconds * 10), 10)
+    sil_limit = max(int(silence_sec * 10), 5)
+    frames, baseline, heard_speech, sil_chunks = [], [], False, 0
+    is_tty = sys.stdin.isatty()
+    print(f"🎙️  listening (auto-stops on silence, or press Enter; max {max_seconds}s)...")
+    try:
+        for idx in range(max_chunks):
+            raw = proc.stdout.read(chunk_bytes)
+            if not raw: break
+            frames.append(raw)
+            samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
+            if samples:
+                rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+                if idx < 3: baseline.append(rms)
+                else:
+                    noise = sum(baseline) / len(baseline) if baseline else 100.0
+                    thresh = max(350.0, noise * 2.5)
+                    if rms > thresh:
+                        heard_speech, sil_chunks = True, 0
+                    elif heard_speech:
+                        sil_chunks += 1
+                        if sil_chunks >= sil_limit: break
+            if is_tty:
+                try:
+                    if select.select([sys.stdin], [], [], 0)[0]:
+                        sys.stdin.readline(); break
+                except Exception: pass
+    finally:
+        proc.terminate()
+        try: _, err = proc.communicate(timeout=3)
+        except Exception:
+            proc.kill(); _, err = proc.communicate()
+    if not frames:
+        raise RuntimeError(_mic_error(err.decode("utf-8", "replace") if isinstance(err, bytes) else err))
+    if not heard_speech:
+        return False
+    with wave.open(str(out), "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000); wf.writeframes(b"".join(frames))
+    return True
+
+
+def _analyze_voice_cues(wav_path):
+    """Extract lightweight acoustic prosody/emotion cues from a 16kHz mono WAV using stdlib only."""
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            rate = wf.getframerate() or 16000
+            raw = wf.readframes(wf.getnframes())
+    except Exception:
+        return ""
+    samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
+    if len(samples) < 400: return ""
+    chunk = max(rate // 10, 1)
+    rms_vals = []
+    for i in range(0, len(samples), chunk):
+        seg = samples[i:i + chunk]
+        if seg: rms_vals.append(math.sqrt(sum(s * s for s in seg) / len(seg)))
+    active = [r for r in rms_vals if r > 350.0] or rms_vals
+    mean_rms = sum(active) / len(active)
+    var = sum((r - mean_rms) ** 2 for r in active) / len(active)
+    cv = math.sqrt(var) / max(mean_rms, 1.0)
+    zcr = sum(1 for a, b in zip(samples, samples[1:]) if (a >= 0) != (b >= 0)) / max(len(samples) - 1, 1)
+    energy = "soft/low energy" if mean_rms < 700 else ("loud/emphatic energy" if mean_rms > 2400 else "moderate energy")
+    delivery = "expressive/animated" if (cv > 0.55 or zcr > 0.14) else ("calm/steady" if cv < 0.35 else "natural")
+    active_pct = int(100 * sum(1 for r in rms_vals if r > 350.0) / max(len(rms_vals), 1))
+    dur = len(samples) / rate
+    return f"duration={dur:.1f}s, energy={energy}, delivery={delivery}, active_speech={active_pct}%"
+
+
+def listen_with_cues(seconds=0, silence_sec=1.5, max_seconds=25, language=""):
+    """Record speech from the microphone and return {'text': str, 'tone': str}."""
     out = Path(tempfile.gettempdir()) / "agent_listen.wav"
     need("ffmpeg")
-    src_args = ["-f", "avfoundation", "-i", os.getenv("MIC_DEVICE", ":0")] if sys.platform == "darwin" else ["-f", "pulse", "-i", "default"]
-    print(f"🎙️  recording {seconds}s... speak now")
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *src_args, "-t", str(seconds), "-ar", "16000", "-ac", "1", str(out)], capture_output=True, text=True)
-    if r.returncode != 0: raise RuntimeError("recording failed (allow microphone access for your terminal; list devices: ffmpeg -f avfoundation -list_devices true -i ''): " + r.stderr[-300:])
-    return transcribe_file(out, os.getenv("STT_LANG", ""))
+    src_args = _mic_src_args()
+    secs = float(seconds or 0)
+    if secs > 0:
+        print(f"🎙️  recording {secs:g}s... speak now")
+        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *src_args, "-t", str(secs), "-ar", "16000", "-ac", "1", str(out)],
+                           capture_output=True, text=True, check=False)
+        if r.returncode != 0: raise RuntimeError(_mic_error(r.stderr))
+    else:
+        if not _record_vad(out, src_args, silence_sec=silence_sec, max_seconds=max_seconds):
+            return {"text": "", "tone": ""}
+    text = transcribe_file(out, language or CFG.get("stt_lang") or os.getenv("STT_LANG", ""))
+    tone = _analyze_voice_cues(out) if text else ""
+    return {"text": text, "tone": tone}
 
 
-def speak(text):
-    if shutil.which("say"): subprocess.Popen(["say", text[:800]])
+def listen(seconds=0, silence_sec=1.5, max_seconds=25, language=""):
+    return listen_with_cues(seconds=seconds, silence_sec=silence_sec, max_seconds=max_seconds, language=language)["text"]
+
+
+_SPEAK_LOCK = threading.Lock()
+_SPEAK_PROC = None
+
+
+def clean_for_speech(text):
+    """Strip emojis, file lists, code fences, and markdown syntax so TTS reads cleanly."""
+    t = str(text or "").strip()
+    if not t: return ""
+    t = re.sub(r"^[✅⛔❌⚠️🎙️●]+\s*", "", t)
+    t = re.sub(r"\n+Files:\s*.*$", "", t, flags=re.S)
+    had_code = bool(re.search(r"```.*?```", t, flags=re.S))
+    t = re.sub(r"```.*?```", " ", t, flags=re.S)
+    t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"[`*_~#>|]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t and had_code: return "Done. I wrote the code."
+    return t
+
+
+def stop_speaking():
+    global _SPEAK_PROC  # pylint: disable=global-statement
+    with _SPEAK_LOCK:
+        proc = _SPEAK_PROC
+        _SPEAK_PROC = None
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try: proc.wait(timeout=2)
+        except Exception: proc.kill()
+
+
+def wait_speaking():
+    with _SPEAK_LOCK:
+        proc = _SPEAK_PROC
+    if proc is not None and proc.poll() is None:
+        proc.wait()
+
+
+def _audio_player_cmd(wav_path):
+    if shutil.which("afplay"): return ["afplay", str(wav_path)]
+    if shutil.which("ffplay"): return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", str(wav_path)]
+    if shutil.which("aplay"): return ["aplay", "-q", str(wav_path)]
+    return None
+
+
+def speak(text, wait=False, voice="", rate=0):
+    global _SPEAK_PROC  # pylint: disable=global-statement
+    clean = clean_for_speech(text)
+    if not clean: return
+    stop_speaking()
+    v = str(voice or CFG.get("voice") or "").strip()
+    r = int(rate or CFG.get("speech_rate") or 0)
+    cmd = None
+    if shutil.which("say"):
+        cmd = ["say", *(["-v", v] if v else []), *(["-r", str(r)] if r > 0 else []), clean[:4000]]
+    elif shutil.which("piper") and os.getenv("PIPER_MODEL"):
+        wav = Path(tempfile.gettempdir()) / "alf_speak.wav"
+        synth(clean[:4000], wav, v)
+        cmd = _audio_player_cmd(wav)
+    if not cmd: return
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with _SPEAK_LOCK:
+        _SPEAK_PROC = proc
+    if wait:
+        proc.wait()
+        with _SPEAK_LOCK:
+            if _SPEAK_PROC is proc: _SPEAK_PROC = None
+
+
+@tool("Record speech from the microphone and transcribe it to text along with vocal tone cues.",
+      seconds=("integer", "Recording duration in seconds (0 = auto-stop on silence, default 0)", False),
+      language=("string", "Optional language code such as en or fa", False))
+def listen_voice(seconds=0, language=""):
+    try:
+        res = listen_with_cues(seconds=int(seconds or 0), language=language)
+        if not res["text"]: return "(no speech detected)"
+        return f"{res['text']}\n[voice tone: {res['tone']}]" if res["tone"] else res["text"]
+    except MissingDependency:
+        raise
+    except Exception as e:
+        return f"ERROR: {e}"
+
+
+@tool("Speak a short response aloud to the user using text-to-speech.",
+      text=("string", "Plain text to speak aloud"),
+      voice=("string", "Optional voice name", False))
+def speak_aloud(text, voice=""):
+    try:
+        if not (shutil.which("say") or (shutil.which("piper") and os.getenv("PIPER_MODEL"))):
+            return "ERROR: no TTS engine found (macOS 'say' or 'piper' with PIPER_MODEL required)"
+        speak(text, wait=True, voice=voice)
+        return "spoke aloud"
+    except Exception as e:
+        return f"ERROR: {e}"
 
 
 @tool("Build an MP4 slideshow video from images, optionally with an audio track. Requires ffmpeg.",

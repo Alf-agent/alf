@@ -1,3 +1,14 @@
+
+import ssl
+def _ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
 """Web, GitHub and archive tools."""
 import ipaddress
 import json
@@ -25,7 +36,7 @@ def check_url(url):
 def http_get(url, limit=50_000_000, strict=False):
     check_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (local-agent)"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as r:
         data = r.read(limit + 1)
         if strict and len(data) > limit: raise ValueError(f"file larger than {limit // 1_000_000} MB limit")
         return data[:limit], r.headers.get("Content-Type", "")

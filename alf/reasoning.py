@@ -79,14 +79,20 @@ def _learn(request, plan, out, r):
     if r["skill"] and CFG.get("auto_skill", True) and r["verdict"] == "ok" and len(set(WM.get("tools", []))) >= 3: _propose_skill(r["skill"])
 
 
+def _text_of(content):
+    if isinstance(content, list):
+        return " ".join(str(p.get("text", "")) for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return str(content or "")
+
+
 def compact_history(msgs):
-    if sum(len(str(m.get("content") or "")) for m in msgs) <= CFG["ctx_chars"]: return
+    if sum(len(_text_of(m.get("content"))) for m in msgs) <= CFG["ctx_chars"]: return
     users = [i for i, m in enumerate(msgs) if m.get("role") == "user"]
     if len(users) < 4: return
     cut, start = users[len(users) - 2], (1 if msgs and next(iter(msgs)).get("role") == "system" else 0)
     lines = []
     for m in msgs[start:cut]:
-        c = str(m.get("content") or "").strip()
+        c = _text_of(m.get("content")).strip()
         if m.get("role") == "user": lines.append("USER: " + c[:600])
         elif m.get("role") == "assistant" and c: lines.append("AGENT: " + c[:500])
         elif m.get("role") == "tool": lines.append("TOOL: " + c[:120])
@@ -112,7 +118,10 @@ def think_act_reflect(agent, msgs, request):
     if plan and plan["steps"]:
         WM["plan"] = plan["steps"]; ui_think(plan)
         extra += "\n\n[PLAN - follow it, adapt if reality differs]\n" + "\n".join(f"{i}. {st}" for i, st in enumerate(plan["steps"], 1))
-    msgs[idx]["content"] = original + extra
+    if isinstance(original, list):
+        msgs[idx]["content"] = [*original, {"type": "text", "text": extra}] if extra else original
+    else:
+        msgs[idx]["content"] = original + extra
     try:
         out = loop(agent, msgs)
         r = _reflect(request, plan, out)

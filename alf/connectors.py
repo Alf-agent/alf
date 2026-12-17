@@ -11,6 +11,7 @@ import re
 import secrets as _rand
 import shlex
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -18,7 +19,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from collections import deque
-from . import core, models, settings, vault
+from . import core, email_conn, models, settings, vault
 from .agents import AGENTS, ORCH
 from .core import confirm, tool
 
@@ -32,8 +33,16 @@ PRESETS = {
     "rest": {"auth": {"type": "bearer"}, "paths": ["/"], "policy": "read", "desc": "REST API"},
     "website": {"auth": {"type": "none"}, "paths": ["/"], "policy": "read", "desc": "website (read only)"},
     "n8n": {"auth": {"type": "header", "header": "X-N8N-API-KEY"}, "paths": ["/api/v1/", "/webhook/", "/webhook-test/"], "policy": "ask", "desc": "n8n workflows (REST API and webhooks)"},
+    "figma": {"url": "https://api.figma.com", "auth": {"type": "header", "header": "X-Figma-Token"}, "paths": ["/v1/"], "policy": "read", "desc": "Figma (files, comments, components, teams)"},
+    "email": {"auth": {"type": "basic"}, "paths": ["/"], "policy": "read", "desc": "Email server (IMAP read + SMTP send)"},
     "gmail": {"url": "https://gmail.googleapis.com", "auth": {"type": "oauth", **GOOGLE, "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]}, "paths": ["/gmail/v1/users/me/"], "policy": "read", "desc": "Gmail (read only)"},
     "drive": {"url": "https://www.googleapis.com", "auth": {"type": "oauth", **GOOGLE, "scopes": ["https://www.googleapis.com/auth/drive.readonly"]}, "paths": ["/drive/v3/"], "policy": "read", "desc": "Google Drive (read only)"},
+    "gcalendar": {"url": "https://www.googleapis.com", "auth": {"type": "oauth", **GOOGLE, "scopes": ["https://www.googleapis.com/auth/calendar.readonly"]}, "paths": ["/calendar/v3/"], "policy": "read", "desc": "Google Calendar (read only)"},
+    "github": {"url": "https://api.github.com", "auth": {"type": "bearer"}, "headers": {"Accept": "application/vnd.github+json"}, "paths": ["/"], "policy": "read", "desc": "GitHub REST API"},
+    "slack": {"url": "https://slack.com/api", "auth": {"type": "bearer"}, "paths": ["/"], "policy": "read", "desc": "Slack Web API"},
+    "notion": {"url": "https://api.notion.com", "auth": {"type": "bearer"}, "headers": {"Notion-Version": "2022-06-28"}, "paths": ["/v1/"], "policy": "read", "desc": "Notion API"},
+    "linear": {"url": "https://api.linear.app", "auth": {"type": "bearer"}, "paths": ["/graphql"], "policy": "read", "desc": "Linear GraphQL API"},
+    "jira": {"auth": {"type": "basic"}, "paths": ["/rest/api/"], "policy": "read", "desc": "Jira REST API"},
 }
 
 
@@ -164,14 +173,23 @@ def oauth_login(name, timeout=180):
 
 
 # ---------------------------------------------------------------- the tools the agents get
-def _policy_text(c): return "read only (GET)" if c.get("policy", "read") == "read" else "GET, plus POST/PUT/PATCH/DELETE after the user approves each call"
+def _policy_text(c):
+    if c.get("type") == "email":
+        return "IMAP read only" if c.get("policy", "read") == "read" else "IMAP read + SMTP send (user approves each email)"
+    return "read only (GET)" if c.get("policy", "read") == "read" else "GET, plus POST/PUT/PATCH/DELETE after the user approves each call"
 
-@tool("List the external services (REST APIs, websites, storages, n8n, ...) you may use with connector_call, with what each allows. Secrets are never shown.")
+
+@tool("List the external services (Figma, email servers, REST APIs, Google, GitHub, Slack, Notion, n8n, ...) you may use with connector_call or email_list/email_read/email_send. Secrets are never shown.")
 def connector_list():
     me, out = _caller(), []
     for n, c in load().items():
-        if me in c.get("grant", []): out.append(f"{n}: {c.get('desc', '')} | {c['base_url']} | {_policy_text(c)} | paths: {', '.join(c.get('paths', ['/']))}")
-    return "\n".join(out) or "no connections are available to you. The user can add one with /connect add"
+        if me in c.get("grant", []):
+            if c.get("type") == "email":
+                where = f"imap://{c.get('imap_host')}:{c.get('imap_port', 993)} smtp://{c.get('smtp_host')}:{c.get('smtp_port', 465)} (use email_list/email_read/email_send)"
+            else:
+                where = f"{c['base_url']} | paths: {', '.join(c.get('paths', ['/']))}"
+            out.append(f"{n}: {c.get('desc', '')} | {where} | {_policy_text(c)}")
+    return "\n".join(out) or "no connections are available to you. Use setup_connection or ask the user to run /connect add"
 
 
 @dataclass  # pylint: disable=too-few-public-methods
@@ -218,6 +236,8 @@ def _validate_call(request):
     method = str(request.method).upper()
     if not connection or (request.agent != "*" and request.agent not in connection.get("grant", [])):
         raise _CallRejected(f"ERROR: no connection '{request.name}' is available to {request.agent}. Use connector_list")
+    if connection.get("type") == "email":
+        raise _CallRejected(f"ERROR: '{request.name}' is an IMAP/SMTP email connection. Use email_list, email_read, or email_send.")
     if method not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"):
         raise _CallRejected("ERROR: unsupported method")
     if method not in ("GET", "HEAD") and connection.get("policy", "read") == "read":
@@ -245,7 +265,7 @@ def _query_params(query):
 def _auth_headers(context, query):
     request, connection = context.request, context.connection
     auth = connection["auth"]
-    headers = {"Accept": "application/json, text/html;q=0.8, */*;q=0.5", "User-Agent": "alf-connector"}
+    headers = {"Accept": "application/json, text/html;q=0.8, */*;q=0.5", "User-Agent": "alf-connector", **dict(connection.get("headers") or {})}
     auth_type = auth.get("type", "none")
     if auth_type == "bearer": headers["Authorization"] = "Bearer " + vault.resolve(auth["secret_ref"])
     elif auth_type == "header": headers[auth["header"]] = vault.resolve(auth["secret_ref"])
@@ -333,10 +353,13 @@ def _call(request):
 for _a in (*AGENTS.values(), ORCH):
     if _a.name == "reviewer": continue
     _a.tools = list(_a.tools)
-    for _t in ("connector_list", "connector_call"):
+    for _t in ("connector_list", "connector_call", "email_list", "email_read", "email_send"):
         if _t not in _a.tools: _a.tools.append(_t)
-ORCH.system += (" External services (APIs, storages, websites, n8n...) are reached with connector_list / connector_call by an agent that the user granted access to (usually researcher). "
-                "Credentials are added automatically: never ask the user to paste a token or password into the chat, and never try to read credential files.")
+if "setup_connection" not in ORCH.tools: ORCH.tools.append("setup_connection")
+ORCH.system += (" External services (Figma, email servers, Gmail, Drive, GitHub, Slack, Notion, Linear, Jira, n8n, REST APIs...) are reached with connector_list / connector_call "
+                "(and email_list / email_read / email_send for IMAP/SMTP email connections). If no connection exists yet for a platform the user wants to use, call setup_connection "
+                "(which asks the user to approve and enter their token/password securely in the terminal — NEVER ask the user to paste a token or password into chat). "
+                "Credentials are added automatically and never read by you.")
 
 
 # ---------------------------------------------------------------- /connect
@@ -352,13 +375,17 @@ def _parse(tokens):
         i += 1
     return opts, pos
 
-def _add_endpoint(name, opts, preset):
-    url = opts.get("url") or preset.get("url")
-    if not url:
-        print("usage: /connect add <name> --url <https://...> [--preset n8n|gmail|drive|website|rest] [--auth none|bearer|header|basic|query] [--header NAME] [--secret REF] [--path /prefix ...] [--policy read|ask] [--grant AGENT ...] [--local]")
-        return None
+def _add_endpoint(name, opts, preset, preset_name):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name):
         print("the name may only contain letters, digits, - and _")
+        return None
+    if preset_name == "email":
+        return "email://imap-smtp", None
+    url = opts.get("url") or preset.get("url")
+    if not url and sys.stdin.isatty():
+        url = input(f"   base URL for '{name}' (https://...): ").strip()
+    if not url:
+        print("usage: /connect add <name> --url <https://...> [--preset " + "|".join(PRESETS) + "] [--auth none|bearer|header|basic|query|oauth] [--header NAME] [--secret REF] [--path /prefix ...] [--policy read|ask] [--grant AGENT ...] [--local]")
         return None
     parsed_url = urllib.parse.urlparse(url)
     if parsed_url.scheme not in ("https", "http") or not parsed_url.hostname or parsed_url.username:
@@ -381,7 +408,26 @@ def _configure_oauth(name, opts, auth):
         auth["client_secret_ref"] = f"vault:conn.{name}.client_secret"
 
 
-def _configure_auth(name, opts, preset):
+def _configure_email(opts, auth):
+    user = opts.get("user") or auth.get("user") or (input("   email address / username: ").strip() if sys.stdin.isatty() else "")
+    if not user:
+        print("   --user <email> is required for email connections")
+        return None
+    auth["user"] = user
+    inferred = email_conn.infer_mail_servers(user)
+    def_imap = f"{inferred[0]}:{inferred[1]}" if inferred else ""
+    def_smtp = f"{inferred[2]}:{inferred[3]}" if inferred else ""
+    imap_spec = opts.get("imap") or (input(f"   IMAP server [{def_imap}]: ").strip() or def_imap if sys.stdin.isatty() else def_imap)
+    smtp_spec = opts.get("smtp") or (input(f"   SMTP server [{def_smtp}]: ").strip() or def_smtp if sys.stdin.isatty() else def_smtp)
+    imap_host, imap_port = email_conn.parse_host_port(imap_spec, 993)
+    smtp_host, smtp_port = email_conn.parse_host_port(smtp_spec, 465)
+    if not imap_host:
+        print("   IMAP host is required (pass --imap host:993)")
+        return None
+    return {"imap_host": imap_host, "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port, "user": user}
+
+
+def _configure_auth(name, opts, preset, preset_name="rest"):
     auth = json.loads(json.dumps(preset["auth"]))
     if "auth" in opts: auth = {"type": opts["auth"]}
     for option in ("header", "param", "user"):
@@ -392,6 +438,9 @@ def _configure_auth(name, opts, preset):
     if auth_type not in ("none", "bearer", "header", "basic", "query", "oauth"):
         print("--auth must be none, bearer, header, basic, query or oauth")
         return None
+    if auth_type == "basic" and "user" not in auth and preset_name != "email" and sys.stdin.isatty():
+        u = input(f"   username for '{name}': ").strip()
+        if u: auth["user"] = u
     required = {"header": "header", "query": "param", "basic": "user"}.get(auth_type)
     if required and required not in auth:
         print(f"--auth {auth_type} needs --{required.upper() if required == 'header' else required} NAME")
@@ -399,7 +448,8 @@ def _configure_auth(name, opts, preset):
     if auth_type in ("bearer", "header", "basic", "query"):
         secret_ref = opts.get("secret")
         if not secret_ref:
-            secret = vault.secret_prompt(f"   secret for '{name}' (hidden): ")
+            label = "password / app password" if preset_name == "email" else f"secret/token for '{name}'"
+            secret = vault.secret_prompt(f"   {label} (hidden): ")
             if not secret:
                 print("   nothing saved")
                 return None
@@ -410,33 +460,81 @@ def _configure_auth(name, opts, preset):
     return auth
 
 
-def _connection_config(opts, preset, url, parsed_url, auth):
-    return {
-        "type": opts.get("preset", "rest"), "desc": opts.get("desc") or preset.get("desc", ""),
-        "base_url": url.rstrip("/"), "hosts": opts.get("host", [parsed_url.hostname]), "auth": auth,
+def _connection_config(opts, preset, preset_name, url, parsed_url, auth, email_meta=None):
+    cfg = {
+        "type": preset_name, "desc": opts.get("desc") or preset.get("desc", ""),
+        "base_url": url.rstrip("/"),
+        "hosts": opts.get("host", [parsed_url.hostname] if parsed_url else []),
+        "auth": auth,
         "paths": opts.get("path") or preset.get("paths", ["/"]),
         "policy": opts.get("policy") or preset.get("policy", "read"),
-        "grant": opts.get("grant") or ["researcher"], "local": bool(opts.get("local")),
+        "grant": opts.get("grant") or ["orchestrator", "researcher"], "local": bool(opts.get("local")),
         "rate": int(opts.get("rate", 30)),
     }
+    if preset.get("headers"): cfg["headers"] = dict(preset["headers"])
+    if email_meta: cfg.update(email_meta)
+    return cfg
 
 
 def _add(name, tokens):
     opts, _ = _parse(tokens)
-    preset = PRESETS.get(opts.get("preset", "rest"))
+    preset_name = opts.get("preset") or (name.lower() if name.lower() in PRESETS else "rest")
+    if "preset" not in opts and not opts.get("url") and name.lower() not in PRESETS and sys.stdin.isatty():
+        print("   available presets: " + ", ".join(PRESETS))
+        picked = input(f"   preset for '{name}' [rest]: ").strip().lower()
+        if picked: preset_name = picked
+    preset = PRESETS.get(preset_name)
     if preset is None:
         print("presets: " + ", ".join(PRESETS))
-        return
-    endpoint = _add_endpoint(name, opts, preset)
-    if endpoint is None: return
+        return False
+    endpoint = _add_endpoint(name, opts, preset, preset_name)
+    if endpoint is None: return False
     url, parsed_url = endpoint
-    auth = _configure_auth(name, opts, preset)
-    if auth is None: return
+    email_meta = None
+    temp_auth = json.loads(json.dumps(preset["auth"]))
+    if preset_name == "email":
+        email_meta = _configure_email(opts, temp_auth)
+        if email_meta is None: return False
+        opts.setdefault("user", email_meta["user"])
+    auth = _configure_auth(name, opts, preset, preset_name=preset_name)
+    if auth is None: return False
     connections = load()
-    connections[name] = _connection_config(opts, preset, url, parsed_url, auth)
+    connections[name] = _connection_config(opts, preset, preset_name, url, parsed_url, auth, email_meta=email_meta)
     save(connections)
     print(f"   saved '{name}' (secrets are in the {vault.backend()}; this file keeps only references)")
     if auth["type"] == "oauth": oauth_login(name)
+    return True
+
+
+@tool("Help the user connect an external service (e.g. figma, email, gmail, drive, gcalendar, github, slack, notion, linear, jira, n8n, rest, website) securely. "
+      "The user confirms in the terminal and enters any token/password/OAuth login directly into the vault (never in chat).",
+      name=("string", "Short connection name, e.g. figma, work-email, github"),
+      preset=("string", "Preset: figma | email | gmail | drive | gcalendar | github | slack | notion | linear | jira | n8n | rest | website", False),
+      url=("string", "Base https:// URL (required for rest, website, n8n, jira; omit for figma/email/github/slack/notion/linear/google)", False),
+      policy=("string", "read (default) or ask (needed to send emails or write via POST/PUT/PATCH/DELETE)", False),
+      user=("string", "Email address or username (for email/basic auth)", False),
+      imap=("string", "IMAP host[:port] for email servers (optional for Gmail/Outlook/iCloud/Yahoo/Fastmail)", False),
+      smtp=("string", "SMTP host[:port] for email servers (optional for Gmail/Outlook/iCloud/Yahoo/Fastmail)", False),
+      description=("string", "Short description of the connection", False))
+def setup_connection(name, preset="rest", url="", policy="read", user="", imap="", smtp="", description=""):
+    if not sys.stdin.isatty():
+        return f"ERROR: cannot prompt interactively; ask the user to run: /connect add {name} --preset {preset}"
+    if name in load():
+        return f"connection '{name}' already exists; use connector_list or /connect show {name}"
+    pname = (preset or "rest").strip().lower()
+    if pname not in PRESETS:
+        return "ERROR: unknown preset. Choose one of: " + ", ".join(PRESETS)
+    summary = f"Connect '{name}' (preset={pname}, policy={policy or 'read'}" + (f", url={url}" if url else "") + (f", user={user}" if user else "") + ")"
+    if not confirm(summary):
+        return "denied by user"
+    tokens = ["--preset", pname, "--policy", policy or "read"]
+    if url: tokens += ["--url", url]
+    if user: tokens += ["--user", user]
+    if imap: tokens += ["--imap", imap]
+    if smtp: tokens += ["--smtp", smtp]
+    if description: tokens += ["--desc", description]
+    ok = _add(name, tokens)
+    return f"connected '{name}' (now available via connector_list / connector_call / email_*)" if ok else "connection setup was cancelled or incomplete"
 
 def _grant(name, agent, on):
     d = load(); c = d.get(name)
@@ -453,14 +551,19 @@ def _grant(name, agent, on):
 
 def _connect_list(connections):
     for name, connection in connections.items():
-        print(f"  {name:14} {connection['base_url']:44} {_policy_text(connection):62} agents: {', '.join(connection.get('grant', [])) or '-'}")
+        where = f"imap://{connection.get('imap_host')}:{connection.get('imap_port', 993)}" if connection.get("type") == "email" else connection["base_url"]
+        print(f"  {name:14} {where:44} {_policy_text(connection):62} agents: {', '.join(connection.get('grant', [])) or '-'}")
     if not connections:
-        print("  none yet. Example:  /connect add my-n8n --preset n8n --url https://n8n.example.com --grant coder")
+        print("  none yet. Examples:\n    /connect add figma --preset figma\n    /connect add mail --preset email --user you@gmail.com --policy ask")
     print("  presets: " + ", ".join(PRESETS) + "   |   secrets: /vault   |   log of every call: " + str(AUDIT))
 
 
 def _connect_add_command(rest, _connections):
     if rest: _add(rest[0], rest[1:])
+    elif sys.stdin.isatty():
+        print("  presets: " + ", ".join(PRESETS))
+        name = input("  connection name (e.g. figma, mail, github): ").strip()
+        if name: _add(name, [])
     else: _connect_usage()
 
 
@@ -496,7 +599,12 @@ def _connect_oauth_command(rest, _connections):
 
 def _connect_test_command(rest, connections):
     if rest and rest[0] in connections:
-        path = rest[1] if len(rest) > 1 else connections[rest[0]].get("paths", ["/"])[0]
+        conn = connections[rest[0]]
+        if conn.get("type") == "email":
+            try: print(email_conn.test_email_connection(rest[0]))
+            except Exception as e: print("ERROR:", vault.redact(f"{type(e).__name__}: {e}"))
+            return
+        path = rest[1] if len(rest) > 1 else conn.get("paths", ["/"])[0]
         request = _CallRequest(rest[0], "GET", path, None, None, "*")
         print(_call(request)[:600])
     else: _connect_usage()

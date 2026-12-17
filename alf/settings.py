@@ -9,8 +9,14 @@ from pathlib import Path
 from . import core
 from .core import CFG, client
 
-SCALARS = {"max_steps": "int", "ctx_chars": "int", "speak": "bool", "cognition": "bool", "auto_skill": "bool"}
+SCALARS = {
+    "max_steps": "int", "ctx_chars": "int", "speak": "bool", "cognition": "bool", "auto_skill": "bool",
+    "speech_rate": "int", "voice": "str", "camera_device": "str", "mic_device": "str", "stt_lang": "str",
+}
 IMAGE_KEYS = {"backend": "image_backend", "url": "image_url", "model": "image_model", "key": "image_key"}
+VISION_KEYS = {"model": "vision_model", "url": "vision_url", "key": "vision_key"}
+STT_KEYS = {"url": "stt_url", "model": "stt_model", "key": "stt_key", "lang": "stt_lang"}
+_SECTION_KEYS = {"image": IMAGE_KEYS, "vision": VISION_KEYS, "stt": STT_KEYS}
 BASE_SETTINGS, _STATE = {}, {"pinned": None, "warned": set()}
 
 # ---------------------------------------------------------------- files
@@ -71,16 +77,22 @@ def _activate(name, models):
     if hasattr(client, "configure") and (client.base_url, client.api_key) != (base_url, token): client.configure(base_url, token)
 def reload_settings():
     """Recompute CFG: built-in/env defaults < global file < workspace file < /model choice made in this session."""
-    if not BASE_SETTINGS: BASE_SETTINGS.update({"model": CFG["model"], "base_url": CFG["base_url"], **{v: CFG.get(v) for v in IMAGE_KEYS.values()}, **{k: CFG.get(k) for k in SCALARS}})
+    if not BASE_SETTINGS:
+        sec = {ck: CFG.get(ck) for keys in _SECTION_KEYS.values() for ck in keys.values()}
+        BASE_SETTINGS.update({"model": CFG["model"], "base_url": CFG["base_url"], **sec, **{k: CFG.get(k) for k in SCALARS}})
     for k, v in BASE_SETTINGS.items(): CFG[k] = v
     s = merged()
     for k, typ in SCALARS.items():
         if k in s:
-            try: CFG[k] = (str(s[k]).lower() in ("1", "true", "yes", "on")) if typ == "bool" else int(s[k])
+            try:
+                if typ == "bool": CFG[k] = str(s[k]).lower() in ("1", "true", "yes", "on")
+                elif typ == "int": CFG[k] = int(s[k])
+                else: CFG[k] = str(s[k])
             except Exception: _warn(f"setting {k}: bad value {s[k]!r}")
-    img = s.get("image") if isinstance(s.get("image"), dict) else {}
-    for k, ck in IMAGE_KEYS.items():
-        if k in img: CFG[ck] = resolve_secret(img[k]) if k == "key" else str(img[k])
+    for section, mapping in _SECTION_KEYS.items():
+        sub = s.get(section) if isinstance(s.get(section), dict) else {}
+        for k, ck in mapping.items():
+            if k in sub: CFG[ck] = resolve_secret(sub[k]) if k == "key" else str(sub[k])
     _activate(_STATE["pinned"] or s.get("default_model") or BASE_SETTINGS["model"], s["models"])
     return s
 

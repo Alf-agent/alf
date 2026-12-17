@@ -1,5 +1,6 @@
 """Pre-flight capability checks before a task starts."""
 import json
+import os
 import re
 import shutil
 import urllib.error
@@ -14,15 +15,16 @@ GRANTED = set()
 _NEEDS = [  # (capability, regex tested against the lower-cased task)
     ("gif", r"\bgif\b|گیف"),
     ("video", r"\bvideos?\b|ویدیو|ویدئو|فیلم|\bclips?\b|کلیپ|slideshow"),
+    ("camera", r"\bcamera\b|\bwebcam\b|دوربین"),
     ("image", r"image|picture|photo|logo|poster|draw|تصویر|عکس|لوگو|پوستر|نقاشی|\bgif\b|گیف|animation|انیمیشن|background|پس.?زمینه|character|کاراکتر|ربات|robot"),
-    ("tts", r"text.to.speech|\btts\b|narrat|\bvoices?\b|read aloud|روایت|بخوان|گفتار|دوبله"),
-    ("stt", r"transcri|speech.to.text|\bstt\b|رونویسی|تبدیل صدا"),
+    ("tts", r"text.to.speech|\btts\b|narrat|\bvoices?\b|read aloud|speak aloud|روایت|بخوان|گفتار|دوبله"),
+    ("stt", r"transcri|speech.to.text|\bstt\b|microphone|\bmic\b|listen_voice|رونویسی|تبدیل صدا"),
     ("music", r"music|soundtrack|موزیک|موسیقی|آهنگ"), ("pdf", r"\bpdf\b"), ("docx", r"\bdocx?\b|\bword\b|ورد"), ("xlsx", r"xlsx|excel|spreadsheet|اکسل"),
     ("pptx", r"pptx|powerpoint|\bslides?\b|پاورپوینت|اسلاید"), ("chart", r"\bcharts?\b|\bplots?\b|\bgraphs?\b|نمودار"),
 ]
 
 
-_CAP_DEPS = {"music": ["ffmpeg"], "gif": ["PIL"], "video": ["ffmpeg"], "pdf": ["reportlab"], "docx": ["docx"], "xlsx": ["openpyxl"],
+_CAP_DEPS = {"music": ["ffmpeg"], "gif": ["PIL"], "video": ["ffmpeg"], "camera": ["ffmpeg"], "pdf": ["reportlab"], "docx": ["docx"], "xlsx": ["openpyxl"],
              "pptx": ["pptx"], "chart": ["matplotlib"]}
 
 
@@ -54,10 +56,15 @@ _CODE_CTX = (r"\.(?:py|js|ts|sh|rb|go|rs|java|cpp|php)\b|\bscripts?\b|\bcode\b|\
              r"\bhtml\b|\bcss\b|javascript|\bweb ?sites?\b|\bweb ?pages?\b|landing page|front-?end|\bui\b|\breact\b|\bvue\b")
 
 
+_IMG_READ = r"\b(?:inspect|analy[sz]e|describe|read|see|look\s+at|what(?:'s|\s+is)\s+in)\s+(?:the\s+|this\s+|my\s+)?(?:images?|pictures?|photos?|camera|webcam)\b"
+
+
 def _detect(low):
     """Capabilities a task needs. The image backend is only needed to GENERATE images, not when a program merely fetches or handles them."""
     caps = [c for c, rx in _NEEDS if c != "image" and re.search(rx, low)]
-    if re.search(_GEN_EN, low) or re.search(_GEN_FA, low) or (re.search(_IMG_NOUN, low) and not re.search(_CODE_CTX, low)):
+    if re.search(_GEN_EN, low) or re.search(_GEN_FA, low) or (
+        re.search(_IMG_NOUN, low) and "camera" not in caps and not re.search(_IMG_READ, low) and not re.search(_CODE_CTX, low)
+    ):
         caps.append("image")
     return caps
 
@@ -72,6 +79,8 @@ def _show_capabilities(caps, keys, img):
 def _requested_actions(caps, img):
     wants = [f"read and write files inside {ROOT}"]
     if img is not None: wants.append(f"send image requests to {CFG['image_url']} (local)")
+    if "camera" in caps: wants.append("capture a frame from the local camera")
+    if "stt" in caps: wants.append("record microphone audio / transcribe speech")
     if "gif" in caps: wants.append("render GIF frames locally with Pillow")
     if "video" in caps: wants.append("run ffmpeg locally to render video")
     if "tts" in caps: wants.append("generate speech with macOS say / piper")
@@ -123,7 +132,8 @@ def preflight(task):
     caps = _detect(task.lower())
     if not caps: return ""
     keys = [key for capability in caps for key in _CAP_DEPS.get(capability, [])]
-    if "stt" in caps: keys.append(stt_key())
+    if "stt" in caps and not (CFG.get("stt_url") or os.getenv("STT_URL") or os.getenv("OPENAI_API_KEY")):
+        keys.append(stt_key())
     keys = list(dict.fromkeys(keys))
     img = image_status() if "image" in caps else None
     _show_capabilities(caps, keys, img)

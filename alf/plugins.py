@@ -177,7 +177,7 @@ def _register_mcp_tool(server, t, to):
     REG[fname] = {"fn": fn, "desc": f"[MCP server {server.name}] {t.get('description') or t['name']}"[:900], "params": params}
     grant(to, [fname]); return fname
 
-def connect_mcp(name, command, env=None, to=("coder", "researcher")):
+def connect_mcp(name, command, env=None, to=("orchestrator", "coder", "researcher")):
     if name in SERVERS: SERVERS[name].stop()
     srv = SERVERS[name] = MCPServer(name, command, env)
     names = [_register_mcp_tool(srv, t, list(to)) for t in srv.start()]
@@ -190,7 +190,7 @@ def _mcp_conf():
 
 def start_saved_mcp():
     def one(name, c):
-        try: print(f"🔌 MCP {name}: {len(connect_mcp(name, c['command'], c.get('env'), c.get('grant', ['coder', 'researcher'])))} tools")
+        try: print(f"🔌 MCP {name}: {len(connect_mcp(name, c['command'], c.get('env'), c.get('grant', ['orchestrator', 'coder', 'researcher'])))} tools")
         except Exception as e: print(f"❌ MCP {name}: {type(e).__name__}: {e}")
     for n, c in _mcp_conf().items(): threading.Thread(target=one, args=(n, c), daemon=True).start()
 
@@ -230,8 +230,8 @@ def _mcp_cmd(arg):
             if not v.startswith(("env:", "vault:", "keychain:")): print(f"⚠ {k} is stored as plain text in mcp.json. Safer: /vault set <name>, then --env {k}=vault:<name>")
         try: names = connect_mcp(name, cmd, env)
         except Exception as e: print(f"❌ could not start MCP server: {type(e).__name__}: {e}"); return
-        conf[name] = {"command": cmd, "grant": ["coder", "researcher"], **({"env": env} if env else {})}; HOME.mkdir(parents=True, exist_ok=True); MCP_FILE.write_text(json.dumps(conf, indent=2), encoding="utf-8")
-        print(f"🔌 MCP {name}: {len(names)} tools → coder, researcher: {', '.join(names)}")
+        conf[name] = {"command": cmd, "grant": ["orchestrator", "coder", "researcher"], **({"env": env} if env else {})}; HOME.mkdir(parents=True, exist_ok=True); MCP_FILE.write_text(json.dumps(conf, indent=2), encoding="utf-8")
+        print(f"🔌 MCP {name}: {len(names)} tools → orchestrator, coder, researcher: {', '.join(names)}")
     elif sub == "remove" and rest:
         if rest in SERVERS: SERVERS.pop(rest).stop()
         for t in LOADED.pop("mcp:" + rest, {}).get("tools", []):

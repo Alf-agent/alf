@@ -19,6 +19,17 @@ CFG = {
     "image_url": os.getenv("IMAGE_URL", "http://127.0.0.1:7860"),
     "image_model": os.getenv("IMAGE_MODEL", ""),
     "image_key": os.getenv("IMAGE_API_KEY", "none"),
+    "vision_model": os.getenv("VISION_MODEL", ""),
+    "vision_url": os.getenv("VISION_URL", ""),
+    "vision_key": os.getenv("VISION_API_KEY", ""),
+    "camera_device": os.getenv("CAMERA_DEVICE", ""),
+    "mic_device": os.getenv("MIC_DEVICE", ""),
+    "voice": os.getenv("ALF_VOICE", ""),
+    "speech_rate": int(os.getenv("ALF_SPEECH_RATE", "0") or 0),
+    "stt_lang": os.getenv("STT_LANG", ""),
+    "stt_url": os.getenv("STT_URL", ""),
+    "stt_model": os.getenv("STT_MODEL", ""),
+    "stt_key": os.getenv("STT_API_KEY", ""),
 }
 
 _STACK = []
@@ -40,8 +51,9 @@ def _trace(c):
         with open(log, "a", encoding="utf-8") as f: f.write(line + "\n")
     def wrapped(*a, **kw):
         t0, m = time.time(), kw.get("messages") or []
+        pchars = sum(sum(len(str(p.get("text", ""))) for p in x.get("content", [])) if isinstance(x.get("content"), list) else len(str(x.get("content", ""))) for x in m)
         info = (f"{time.strftime('%H:%M:%S')} {threading.current_thread().name} model={kw.get('model')} tools={'yes' if kw.get('tools') else 'no'} "
-                f"msgs={len(m)} prompt_chars={sum(len(str(x.get('content', ''))) for x in m)}")
+                f"msgs={len(m)} prompt_chars={pchars}")
         put(info + " START")
         res = "ERROR"
         try:
