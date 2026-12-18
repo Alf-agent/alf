@@ -123,9 +123,10 @@ def _execute_tool(agent, call, messages, failed, indent):
 
 
 _BOILERPLATE_FINISH = re.compile(
-    r"^(?:no deliverables\b|before replying,\s*verify|the request (?:is satisfied|was answered)\b)",
+    r"^(?:(?:verified\s+)?no\s+(?:pending\s+)?deliverables\b|before replying,\s*verify|the request (?:is satisfied|was answered)\b)",
     re.I,
 )
+_DELIVERABLE_TOOLS = {"delegate", "write_file", "create_document", "create_spreadsheet", "create_presentation", "create_chart"}
 
 
 def _finished_output(done, user_facing, said, last_answer=""):
@@ -143,7 +144,7 @@ def _finished_output(done, user_facing, said, last_answer=""):
 
 def loop(agent, messages, indent=""):
     tools = [schema(t) for t in agent.tools]
-    failed, nudges, done, last_answer = set(), 0, None, ""
+    failed, nudges, done, last_answer, used_deliverable_tool = set(), 0, None, "", False
     for _ in range(CFG["max_steps"]):
         msg = _thinking(lambda: next(iter(client.chat.completions.create(model=CFG["model"], messages=messages, tools=tools, temperature=0.1).choices)).message, agent)
         messages.append(msg.model_dump(exclude_none=True))
@@ -153,7 +154,7 @@ def loop(agent, messages, indent=""):
         if not msg.tool_calls:
             text = re.sub(r"<think>.*?</think>", "", msg.content or "", flags=re.S).strip()
             if len(text) >= 15: last_answer = text
-            if agent.must_finish and nudges < 2:
+            if agent.must_finish and nudges < 2 and (used_deliverable_tool or len(text) < 15):
                 nudges += 1
                 messages.append({"role": "user", "content": "Before replying, verify the deliverables and call finish(status, summary, files). "
                                  "If the request was only a question or is already satisfied, call finish with status 'done' and your answer as the summary. "
@@ -162,6 +163,7 @@ def loop(agent, messages, indent=""):
             return text
         for call in msg.tool_calls:
             name, result, blocked = _execute_tool(agent, call, messages, failed, indent)
+            if name in _DELIVERABLE_TOOLS: used_deliverable_tool = True
             if blocked: done = blocked
             if name == "finish" and str(result).startswith(("DONE", "BLOCKED")): done = str(result)
         if done:

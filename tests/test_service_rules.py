@@ -70,7 +70,7 @@ class ServiceAndRulesTest(unittest.TestCase):
         self.assertIn("User at desk looking focused.", captured_prompts[0][0])
         self.assertEqual(captured_prompts[0][1], "open camera and check my desk")
         self.assertIn("Voice received, working on your request.", spoken)
-        self.assertIn("Your request has been responded to.", spoken)
+        self.assertIn("Your request has been responded to. I am listening.", spoken)
 
     def test_rules_constraints_block_disallowed_tools_and_ask_permission(self):
         rules_path = self.rules.rules_file("global")

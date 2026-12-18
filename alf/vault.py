@@ -42,8 +42,37 @@ def _write(d):
 
 def backend(): return "OS keychain (keyring)" if _keyring() else f"file {FILE} (mode 600, not encrypted; pip install keyring to use the OS keychain)"
 
+def migrate_to_keyring():
+    """Move any legacy plaintext secrets from vault.json into the OS keychain when keyring is active."""
+    with _lock:
+        kr = _keyring()
+        if not kr or not FILE.is_file():
+            return 0
+        d = _read()
+        vals = d.get("values")
+        if not isinstance(vals, dict) or not vals:
+            return 0
+        moved = 0
+        d.setdefault("names", [])
+        for name, value in list(vals.items()):
+            try:
+                kr.set_password(SERVICE, name, value)
+                if name not in d["names"]:
+                    d["names"].append(name)
+                vals.pop(name, None)
+                moved += 1
+            except Exception:
+                pass
+        if moved:
+            if not vals:
+                d.pop("values", None)
+            _write(d)
+        return moved
+
+
 def set_secret(name, value):
     with _lock:
+        migrate_to_keyring()
         d, kr = _read(), _keyring()
         d.setdefault("names", [])
         if name not in d["names"]: d["names"].append(name)
@@ -55,6 +84,7 @@ def get_secret(name):
     with _lock:
         kr = _keyring()
         if kr:
+            migrate_to_keyring()
             try:
                 v = kr.get_password(SERVICE, name)
                 if v is not None: return v
@@ -175,9 +205,14 @@ def _vault_cmd(arg):
         if v: set_secret(name, v); print(f"   saved '{name}' in the {backend()}. Use it as  vault:{name}")
         else: print("   nothing saved")
     elif sub == "remove" and name: delete_secret(name); print("removed", name)
+    elif sub == "migrate":
+        moved = migrate_to_keyring()
+        print(f"migrated {moved} secret(s) into {backend()}")
     elif sub in ("", "list"):
+        moved = migrate_to_keyring()
+        if moved: print(f"   migrated {moved} legacy secret(s) into {backend()}")
         print("stored in the " + backend())
         for n in names(): print("  vault:" + n)
         if not names(): print("  (empty)  add one with: /vault set <name>")
-    else: print("usage: /vault | /vault set <name> | /vault remove <name>      (values are never shown)")
+    else: print("usage: /vault | /vault set <name> | /vault remove <name> | /vault migrate      (values are never shown)")
 COMMANDS["/vault"] = _vault_cmd

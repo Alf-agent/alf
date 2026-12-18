@@ -97,11 +97,21 @@ _APPROVED_STT_MODELS = set()
 _APPROVED_REMOTE_STT = set()
 
 
+def _quiet_hf_progress():
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    try:
+        from huggingface_hub.utils import disable_progress_bars  # pylint: disable=import-outside-toplevel
+        disable_progress_bars()
+    except Exception:
+        pass
+
+
 def _is_stt_cached(model_id, backend):
     p = Path(str(model_id)).expanduser()
     if p.exists(): return True
     repo_id = model_id if "/" in str(model_id) else (f"Systran/faster-whisper-{model_id}" if backend == "faster_whisper" else str(model_id))
     try:
+        _quiet_hf_progress()
         from huggingface_hub import snapshot_download  # pylint: disable=import-outside-toplevel
         snapshot_download(repo_id, local_files_only=True)
         return True
@@ -203,7 +213,7 @@ def _mlx_transcribe(p, repo, lang):
     if "verbose" in sig: kw["verbose"] = None
     prev_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
     if _is_stt_cached(repo, "mlx_whisper"):
-        os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+        _quiet_hf_progress()
     try:
         res = mlx_whisper.transcribe(str(p), **kw)
     finally:
@@ -287,7 +297,7 @@ def _mic_error(stderr):
     return f"recording failed{hint}: {(stderr or '')[-300:]}"
 
 
-def _record_vad(out, src_args, silence_sec=1.6, max_seconds=25, start_timeout_sec=10):
+def _record_vad(out, src_args, silence_sec=1.6, max_seconds=25, start_timeout_sec=10, quiet=False, stdin_stop=True, stop_event=None):
     """Record 16kHz mono PCM with adaptive noise floor until trailing silence after speech, Enter key, or max_seconds."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *src_args, "-f", "s16le", "-ar", "16000", "-ac", "1", "pipe:1"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -296,10 +306,12 @@ def _record_vad(out, src_args, silence_sec=1.6, max_seconds=25, start_timeout_se
     sil_limit = max(int(silence_sec * 10), 6)
     wait_limit = max(int(start_timeout_sec * 10), 20)
     frames, baseline, noise, heard_speech, speech_streak, sil_chunks = [], [], 45.0, False, 0, 0
-    is_tty = sys.stdin.isatty()
-    print(f"🎙️  listening (speak naturally; auto-stops on silence, or press Enter; max {max_seconds}s)...")
+    is_tty = stdin_stop and sys.stdin.isatty()
+    if not quiet:
+        print(f"🎙️  listening (speak naturally; auto-stops on silence, or press Enter; max {max_seconds}s)...")
     try:
         for idx in range(max_chunks):
+            if stop_event is not None and stop_event.is_set(): break
             raw = proc.stdout.read(chunk_bytes)
             if not raw: break
             frames.append(raw)
@@ -588,7 +600,7 @@ def mic_lock(blocking=True):
         _MIC_THREAD_LOCK.release()
 
 
-def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False):
+def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=10, stdin_stop=True, stop_event=None):
     """Record speech from the microphone and return {'text': str, 'tone': str}.
     By default (seconds=0, auto_stop=False), records until the user presses Enter.
     """
@@ -603,7 +615,7 @@ def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", au
                                capture_output=True, text=True, check=False)
             if r.returncode != 0: raise RuntimeError(_mic_error(r.stderr))
         elif auto_stop:
-            if not _record_vad(out, src_args, silence_sec=silence_sec, max_seconds=max_seconds):
+            if not _record_vad(out, src_args, silence_sec=silence_sec, max_seconds=max_seconds, start_timeout_sec=start_timeout_sec, quiet=quiet, stdin_stop=stdin_stop, stop_event=stop_event):
                 if on_recorded: on_recorded()
                 return {"text": "", "tone": ""}
         else:
@@ -621,8 +633,8 @@ def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", au
     return {"text": text, "tone": stats["tone"] if text else ""}
 
 
-def listen(seconds=0, silence_sec=1.5, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False):
-    return listen_with_cues(seconds=seconds, silence_sec=silence_sec, max_seconds=max_seconds, language=language, auto_stop=auto_stop, on_recorded=on_recorded, quiet=quiet)["text"]
+def listen(seconds=0, silence_sec=1.5, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=10, stdin_stop=True, stop_event=None):
+    return listen_with_cues(seconds=seconds, silence_sec=silence_sec, max_seconds=max_seconds, language=language, auto_stop=auto_stop, on_recorded=on_recorded, quiet=quiet, start_timeout_sec=start_timeout_sec, stdin_stop=stdin_stop, stop_event=stop_event)["text"]
 
 
 _SPEAK_LOCK = threading.Lock()

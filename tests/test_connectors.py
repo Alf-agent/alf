@@ -130,6 +130,77 @@ class ConnectorsTest(unittest.TestCase):
         self.assertIn("connected 'gh'", res)
         self.assertEqual(self.connectors.load()["gh"]["base_url"], "https://api.github.com")
 
+    def test_migrate_to_keyring_moves_plaintext_values_out_of_vault_json(self):
+        self.vault.HOME.mkdir(parents=True, exist_ok=True)
+        self.vault.FILE.write_text(json.dumps({"names": ["conn.mail"], "values": {"conn.mail": "secret-pw"}}))
+        stored = {}
+
+        class FakeKeyring:
+            def get_keyring(self): return SimpleNamespace()
+            def set_password(self, svc, name, val): stored[(svc, name)] = val
+            def get_password(self, svc, name): return stored.get((svc, name))
+
+        with mock.patch.object(self.vault, "keyring", FakeKeyring()):
+            moved = self.vault.migrate_to_keyring()
+            self.assertEqual(moved, 1)
+            self.assertEqual(self.vault.get_secret("conn.mail"), "secret-pw")
+        data = json.loads(self.vault.FILE.read_text())
+        self.assertNotIn("values", data)
+        self.assertEqual(data["names"], ["conn.mail"])
+
+    def test_proton_and_web_portal_email_validation(self):
+        self.assertEqual(self.email_conn.infer_mail_servers("user@proton.me"), ("127.0.0.1", 1143, "127.0.0.1", 1025))
+        self.assertEqual(self.email_conn.parse_host_port("https://mail.proton.me", 993), ("mail.proton.me", 993))
+        with mock.patch("sys.stdin.isatty", return_value=False):
+            ok = self.connectors._add("bad", ["--preset", "email", "--user", "user@proton.me", "--imap", "account.proton.me", "--smtp", "account.proton.me"])
+        self.assertFalse(ok)
+
+    def test_proton_fallback_when_bridge_not_running(self):
+        with mock.patch("sys.stdin.isatty", return_value=False), \
+             mock.patch.object(self.vault, "secret_prompt", return_value=""), \
+             mock.patch.object(self.vault, "keyring", None):
+            ok = self.connectors._add("proton", ["--preset", "email", "--user", "user@proton.me", "--policy", "ask"])
+        self.assertTrue(ok)
+
+        # Fallback 1: switch to another configured email account when user picks option 1
+        with mock.patch("sys.stdin.isatty", return_value=False), \
+             mock.patch.object(self.vault, "secret_prompt", return_value="gmail-pw"), \
+             mock.patch.object(self.vault, "keyring", None):
+            self.assertTrue(self.connectors._add("gmail-smtp", ["--preset", "email", "--user", "me@gmail.com", "--policy", "ask"]))
+
+        sent = {}
+
+        class FakeSMTP:
+            def __init__(self, *_a, **_kw): pass
+            def login(self, u, p): sent["login"] = (u, p)
+            def send_message(self, m): sent["to"] = m["To"]
+            def __enter__(self): return self
+            def __exit__(self, *_a): pass
+
+        with mock.patch.object(self.email_conn, "confirm", return_value=True), \
+             mock.patch.object(self.email_conn, "_bridge_listening", side_effect=lambda h, p: h != "127.0.0.1"), \
+             mock.patch("sys.stdin.isatty", return_value=True), \
+             mock.patch("builtins.input", return_value="1"), \
+             mock.patch("smtplib.SMTP_SSL", FakeSMTP), \
+             mock.patch.object(self.vault, "keyring", None):
+            res = self.email_conn.email_send("proton", "bob@example.com", "Hi", "Hello")
+        self.assertIn("sent email via gmail-smtp", res)
+        self.assertEqual(sent["to"], "bob@example.com")
+
+        # Fallback 2: open Proton Mail in browser + copy draft to clipboard
+        with mock.patch.object(self.email_conn, "confirm", return_value=True), \
+             mock.patch.object(self.email_conn, "_bridge_listening", return_value=False), \
+             mock.patch.object(self.email_conn, "_other_email_connections", return_value=[]), \
+             mock.patch.object(self.email_conn, "_copy_to_clipboard", return_value=True) as clip, \
+             mock.patch("webbrowser.open") as wb, \
+             mock.patch("sys.stdin.isatty", return_value=True), \
+             mock.patch("builtins.input", return_value="1"), \
+             mock.patch.object(self.vault, "keyring", None):
+            res = self.email_conn.email_send("proton", "bob@example.com", "Meeting", "Tomorrow 10am")
+        clip.assert_called_once()
+        wb.assert_called_once_with("https://mail.proton.me/u/0/inbox")
+        self.assertIn("opened https://mail.proton.me/u/0/inbox", res)
+
 
 if __name__ == "__main__":
     unittest.main()

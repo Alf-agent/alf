@@ -173,13 +173,28 @@ class CameraVoiceTest(unittest.TestCase):
 
     def test_runner_preserves_answer_over_boilerplate_finish_summary(self):
         from alf import runner
-        out = runner._finished_output(
+        for msg in (
             "DONE: Before replying, verify the deliverables and call finish(status, summary, files).",
-            False,
-            "",
-            last_answer="You can run git log -- README.md to check.",
-        )
-        self.assertEqual(out, "✅ You can run git log -- README.md to check.")
+            "DONE: Verified no pending deliverables. How can I assist you further?",
+        ):
+            out = runner._finished_output(
+                msg,
+                False,
+                "",
+                last_answer="You can run git log -- README.md to check.",
+            )
+            self.assertEqual(out, "✅ You can run git log -- README.md to check.")
+
+    def test_runner_returns_direct_qa_reply_without_nudging_finish(self):
+        from alf import runner
+        agent = SimpleNamespace(name="orchestrator", tools=[], must_finish=True)
+        fake_msg = SimpleNamespace(content="Yes, I can hear you and see you clearly!", tool_calls=None)
+        fake_msg.model_dump = lambda **_kw: {"role": "assistant", "content": fake_msg.content}
+        fake_resp = SimpleNamespace(choices=[SimpleNamespace(message=fake_msg)])
+        with mock.patch.object(runner.client.chat.completions, "create", return_value=fake_resp) as create_mock:
+            out = runner.loop(agent, [{"role": "system", "content": "sys"}, {"role": "user", "content": "can you hear me?"}])
+        create_mock.assert_called_once()
+        self.assertEqual(out, "Yes, I can hear you and see you clearly!")
 
     def test_voice_loop_recovers_from_transient_mic_error(self):
         spoken = []

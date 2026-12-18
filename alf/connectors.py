@@ -357,7 +357,8 @@ for _a in (*AGENTS.values(), ORCH):
         if _t not in _a.tools: _a.tools.append(_t)
 if "setup_connection" not in ORCH.tools: ORCH.tools.append("setup_connection")
 ORCH.system += (" External services (Figma, email servers, Gmail, Drive, GitHub, Slack, Notion, Linear, Jira, n8n, REST APIs...) are reached with connector_list / connector_call "
-                "(and email_list / email_read / email_send for IMAP/SMTP email connections). If no connection exists yet for a platform the user wants to use, call setup_connection "
+                "(and email_list / email_read / email_send for IMAP/SMTP email connections). ALWAYS call connector_list first before calling setup_connection so you reuse existing connections. "
+                "If no connection exists yet for a platform the user wants to use, call setup_connection "
                 "(which asks the user to approve and enter their token/password securely in the terminal — NEVER ask the user to paste a token or password into chat). "
                 "Credentials are added automatically and never read by you.")
 
@@ -414,6 +415,9 @@ def _configure_email(opts, auth):
         print("   --user <email> is required for email connections")
         return None
     auth["user"] = user
+    hint = email_conn.provider_hint(user)
+    if hint and sys.stdin.isatty():
+        print(f"   ℹ {hint}")
     inferred = email_conn.infer_mail_servers(user)
     def_imap = f"{inferred[0]}:{inferred[1]}" if inferred else ""
     def_smtp = f"{inferred[2]}:{inferred[3]}" if inferred else ""
@@ -424,6 +428,9 @@ def _configure_email(opts, auth):
     if not imap_host:
         print("   IMAP host is required (pass --imap host:993)")
         return None
+    email_conn._validate_mail_host(imap_host, "IMAP")  # pylint: disable=protected-access
+    if smtp_host:
+        email_conn._validate_mail_host(smtp_host, "SMTP")  # pylint: disable=protected-access
     return {"imap_host": imap_host, "imap_port": imap_port, "smtp_host": smtp_host, "smtp_port": smtp_port, "user": user}
 
 
@@ -448,13 +455,19 @@ def _configure_auth(name, opts, preset, preset_name="rest"):
     if auth_type in ("bearer", "header", "basic", "query"):
         secret_ref = opts.get("secret")
         if not secret_ref:
+            if preset_name == "email" and email_conn._is_proton_account(auth.get("user", "")) and not email_conn._bridge_listening("127.0.0.1", 1025):  # pylint: disable=protected-access
+                print("   ℹ Proton Mail Bridge is not running — leave password empty to use Proton Web / alternate-account fallback.")
             label = "password / app password" if preset_name == "email" else f"secret/token for '{name}'"
             secret = vault.secret_prompt(f"   {label} (hidden): ")
             if not secret:
-                print("   nothing saved")
-                return None
-            vault.set_secret(f"conn.{name}", secret)
-            secret_ref = f"vault:conn.{name}"
+                if preset_name == "email" and email_conn._is_proton_account(auth.get("user", "")):  # pylint: disable=protected-access
+                    secret_ref = f"vault:conn.{name}"
+                else:
+                    print("   nothing saved")
+                    return None
+            else:
+                vault.set_secret(f"conn.{name}", secret)
+                secret_ref = f"vault:conn.{name}"
         auth["secret_ref"] = secret_ref
     if auth_type == "oauth": _configure_oauth(name, opts, auth)
     return auth
@@ -493,7 +506,11 @@ def _add(name, tokens):
     email_meta = None
     temp_auth = json.loads(json.dumps(preset["auth"]))
     if preset_name == "email":
-        email_meta = _configure_email(opts, temp_auth)
+        try:
+            email_meta = _configure_email(opts, temp_auth)
+        except ValueError as e:
+            print("  ", e)
+            return False
         if email_meta is None: return False
         opts.setdefault("user", email_meta["user"])
     auth = _configure_auth(name, opts, preset, preset_name=preset_name)

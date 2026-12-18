@@ -161,10 +161,10 @@ def _handle_wake_utterance(cmd, tone, use_cam, cfg_svc):
 
     media.wait_speaking()
     ui_answer(reply)
-    print("  ✓ Confirmed: your request has been responded to.")
+    print("  ✓ Confirmed: your request has been responded to.", flush=True)
     if speak_replies:
         media.speak(reply, wait=True)
-        media.speak("Your request has been responded to.", wait=True)
+        media.speak("Your request has been responded to. I am listening.", wait=True)
     return "continue"
 
 
@@ -184,31 +184,46 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
 
     if foreground:
         print(f"🟢 Alf always-on service started (wake words: {', '.join(wake_words)} | camera: {'always' if use_cam else 'on demand'})")
-        print("   Avoids microphone collisions with other apps automatically. Press Ctrl+C to stop.")
+        print("   Avoids microphone collisions with other apps automatically. Press Ctrl+C to stop.", flush=True)
         if svc_cfg.get("speak_replies", True):
             media.speak("Alf service is online. Call me Alf or Alfi whenever you need me.", wait=True)
 
     yielded_msg = False
+    announced_listen = False
     try:
         while not stop_ev.is_set():
             if avoid_collision and media.is_mic_busy_by_other():
                 _SERVICE["state"] = "mic_busy"
+                announced_listen = False
                 if foreground and not yielded_msg:
-                    print("  ⏸ microphone is in use by another app — yielding...")
+                    print("  ⏸ microphone is in use by another app — yielding...", flush=True)
                     yielded_msg = True
                 stop_ev.wait(1.2)
                 continue
             if yielded_msg:
-                if foreground: print("  ▶ microphone is free again — resuming wake-word listening")
+                if foreground: print("  ▶ microphone is free again — resuming wake-word listening", flush=True)
                 yielded_msg = False
 
             _SERVICE["state"] = "listening"
+            if foreground and not announced_listen:
+                print(f"🎙️  Listening for {' / '.join(wake_words)}...", flush=True)
+                announced_listen = True
             try:
-                heard_info = media.listen_with_cues(seconds=chunk_secs, quiet=True)
+                heard_info = media.listen_with_cues(
+                    seconds=0,
+                    auto_stop=True,
+                    silence_sec=1.5,
+                    max_seconds=25,
+                    start_timeout_sec=max(chunk_secs, 5),
+                    quiet=True,
+                    stdin_stop=False,
+                    stop_event=stop_ev,
+                )
             except KeyboardInterrupt:
                 break
             except Exception as e:
                 _SERVICE["state"] = f"waiting ({type(e).__name__})"
+                announced_listen = False
                 if foreground: ui_warn(f"service mic pause: {e}")
                 stop_ev.wait(2.0)
                 continue
@@ -227,6 +242,7 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
 
             _SERVICE["state"] = "processing"
             _SERVICE["last_wake"] = cmd or "(wake word)"
+            announced_listen = False
             try:
                 status = _handle_wake_utterance(cmd, tone, use_cam, svc_cfg)
                 if status == "stop":
@@ -239,7 +255,7 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
     finally:
         _SERVICE["state"] = "stopped"
         if foreground:
-            print("🔴 Alf service stopped.")
+            print("🔴 Alf service stopped.", flush=True)
 
 
 def start_background_service(use_cam=False):
