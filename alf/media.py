@@ -800,6 +800,8 @@ def _transcribe_best(out, language, hint, languages, accept):
         return good, lang, True
     if language or not languages:
         return good, lang, accept is None and bool(good)
+    if accept is not None and good and len(good.split()) > 6 and fits_language(good, lang):
+        return good, lang, False                   # a long sentence in a clear language without the name: chatter, no extra passes
     cands = []                                     # (accepted, confidence, text, language)
     if good: cands.append((accept is None or accept(good), lp if lp is not None else 0.0, good, lang))
     for alt in languages:
@@ -814,6 +816,52 @@ def _transcribe_best(out, language, hint, languages, accept):
     if not in_yours: return "", lang, False
     best = max(in_yours, key=lambda c: (c[0], c[1]))
     return best[2], best[3], bool(best[0]) and (accept is not None or bool(best[2]))
+
+
+def record_utterance(silence_sec=None, max_seconds=None, start_timeout_sec=15, stop_event=None):
+    """Record ONE utterance (until the speaker pauses) into a private temp file and return its path, or None if nobody spoke.
+    The caller transcribes it later with transcribe_utterance() and deletes it with discard_utterance()."""
+    need("ffmpeg")
+    tmpdir = Path(tempfile.mkdtemp(prefix="alf_ear_"))
+    out = tmpdir / "utt.wav"
+    try:
+        with mic_lock(blocking=True):
+            ok = _record_vad(out, _mic_src_args(), silence_sec=silence_sec, max_seconds=max_seconds, start_timeout_sec=start_timeout_sec,
+                             quiet=True, stdin_stop=False, stop_event=stop_event)
+    except BaseException:
+        shutil.rmtree(tmpdir, ignore_errors=True); raise
+    if not ok:
+        shutil.rmtree(tmpdir, ignore_errors=True); return None
+    return out
+
+
+def discard_utterance(path):
+    if path: shutil.rmtree(Path(path).parent, ignore_errors=True)
+
+
+def transcribe_utterance(path, language="", hint="", languages=None, accept=None):
+    """Turn a recorded utterance into {'text', 'tone', 'language'[, 'ignored']} (same shape as listen_with_cues)."""
+    ok, stats = _prepare_audio_for_stt(path)
+    if not ok: return {"text": "", "tone": ""}
+    lang = language or CFG.get("stt_lang") or os.getenv("STT_LANG", "")
+    t_stt = time.time(); _LAST_STT["passes"] = 0
+    with stt_running():
+        text, detected, ok = _transcribe_best(path, lang, hint, [x for x in (languages or []) if x], accept)
+    _LAST_REC.update(stt=round(time.time() - t_stt, 1), passes=_LAST_STT.get("passes", 0))
+    if not text or (languages and not lang and detected not in languages):
+        return {"text": "", "tone": "", "ignored": "background sound (no clear speech)"}
+    if accept is not None and not ok: return {"text": text, "tone": "", "language": detected, "ignored": "no wake word"}
+    return {"text": text, "tone": stats["tone"], "language": detected}
+
+
+@contextlib.contextmanager
+def stt_running():
+    """While speech is being transcribed, new model calls wait a moment (see models): Whisper and the LLM share the GPU,
+    and a starved Whisper is why hearing 'Alfi' could take a minute while a request was being worked on."""
+    with core.STT_LOCK: core.STT_ACTIVE[0] += 1
+    try: yield
+    finally:
+        with core.STT_LOCK: core.STT_ACTIVE[0] -= 1
 
 
 def listen_with_cues(*args, **kwargs):
@@ -846,17 +894,7 @@ def _listen_with_cues(out, seconds=0, silence_sec=None, max_seconds=None, langua
                 if on_recorded: on_recorded()
                 return {"text": "", "tone": ""}
     if on_recorded: on_recorded()
-    ok, stats = _prepare_audio_for_stt(out)
-    if not ok:
-        return {"text": "", "tone": ""}
-    lang = language or CFG.get("stt_lang") or os.getenv("STT_LANG", "")
-    t_stt = time.time(); _LAST_STT["passes"] = 0
-    text, detected, ok = _transcribe_best(out, lang, hint, [x for x in (languages or []) if x], accept)
-    _LAST_REC.update(stt=round(time.time() - t_stt, 1), passes=_LAST_STT.get("passes", 0))
-    if not text or (languages and not lang and detected not in languages):
-        return {"text": "", "tone": "", "ignored": "background sound (no clear speech)"}
-    if accept is not None and not ok: return {"text": text, "tone": "", "language": detected, "ignored": "no wake word"}
-    return {"text": text, "tone": stats["tone"], "language": detected}
+    return transcribe_utterance(out, language, hint, languages, accept)
 
 
 def listen(seconds=0, silence_sec=None, max_seconds=None, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=8, stdin_stop=True, stop_event=None):

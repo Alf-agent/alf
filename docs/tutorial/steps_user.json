@@ -1,0 +1,86 @@
+[
+  {
+    "id": "user-01-start",
+    "title": "Start Alf and find the commands",
+    "caption": "Start Alf in your project folder. The box shows the model and the folder Alf works in. Type /help to see every command; the top of the list is shown here.",
+    "try": "/help",
+    "shot": "shots/user-01-start.svg"
+  },
+  {
+    "id": "user-02-tasks",
+    "title": "Type a task and read the answer",
+    "caption": "Type what you want in one sentence, in English or Persian. Alf shows each tool it uses in grey lines, then a Done block with the answer and any files it wrote.",
+    "try": "create a README.md for this project",
+    "shot": "shots/user-02-tasks.svg"
+  },
+  {
+    "id": "user-03-browser",
+    "title": "Open apps and websites by name",
+    "caption": "Say the browser name to open it, or add a site. Type /browser to list the browsers Alf found on your Mac.",
+    "try": "open LinkedIn in Safari",
+    "shot": "shots/user-03-browser.svg"
+  },
+  {
+    "id": "user-04-code",
+    "title": "Map a project's code",
+    "caption": "Type /code to see a map of the project: entry points, core modules, import cycles, and what each file defines. Nothing is sent to a model.",
+    "try": "/code",
+    "shot": "shots/user-04-code.svg"
+  },
+  {
+    "id": "user-05-parallel",
+    "title": "Work on several things at once",
+    "caption": "Send a new request while another one is running: it starts in parallel, or waits in the queue if all slots are busy. Add a note to the running task with + and check the queue with /queue and /tasks.",
+    "try": "+ also add a /health endpoint",
+    "shot": "shots/user-05-parallel.svg"
+  },
+  {
+    "id": "user-06-voice-service",
+    "title": "Talk to Alf with the wake word",
+    "caption": "Run alf --service or /service start. Alf stays silent until you say its name, Alf or Alfi, followed by your request. Speech without the name is ignored.",
+    "try": "Alf, open Chrome",
+    "shot": "shots/user-06-voice-service.svg"
+  },
+  {
+    "id": "user-07-voice-chat",
+    "title": "Have one voice conversation",
+    "caption": "Type /voice for a conversation without the wake word. Speak your request; Alf stops listening when you pause, or when you press Enter. Say stop or press Ctrl+C to leave.",
+    "try": "/voice",
+    "shot": "shots/user-07-voice-chat.svg"
+  },
+  {
+    "id": "user-08-camera",
+    "title": "Ask Alf what the camera sees",
+    "caption": "Type /see with a question. Alf turns the camera on, takes one frame, and answers from it. The screen shows the camera notice before the answer.",
+    "try": "/see what is on my desk?",
+    "shot": "shots/user-08-camera.svg"
+  },
+  {
+    "id": "user-09-memory",
+    "title": "See what Alf remembers",
+    "caption": "Type /memory to see what Alf stores about you and your projects. Add a fact with /memory add, and remove one with /memory forget <id>. Secrets are never stored.",
+    "try": "/memory",
+    "shot": "shots/user-09-memory.svg"
+  },
+  {
+    "id": "user-10-skills",
+    "title": "List your skills",
+    "caption": "Skills are short instruction folders that Alf adds to a request when the words match. Type /skills to list them; this screen is empty until you create one with /skill new.",
+    "try": "/skills",
+    "shot": "shots/user-10-skills.svg"
+  },
+  {
+    "id": "user-11-tts",
+    "title": "Choose a natural voice",
+    "caption": "Type /tts to see which voice is in use. Type /tts voices to list the English and Persian voices, then install one with /tts install en or /tts install fa.",
+    "try": "/tts voices",
+    "shot": "shots/user-11-tts.svg"
+  },
+  {
+    "id": "user-12-keys",
+    "title": "Learn the keys",
+    "caption": "Enter sends your prompt. Ctrl+J or + attaches a note to the running task. Shift+Enter or Esc then Enter starts a new line. Type /keys for how to set up Shift+Enter in your terminal.",
+    "try": "/keys",
+    "shot": "shots/user-12-keys.svg"
+  }
+]

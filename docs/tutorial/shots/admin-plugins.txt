@@ -1,0 +1,24 @@
+❯ /plugins
+  not trusted yet: demo-tools   (review with /plugins trust <name>)
+
+❯ /plugins trust demo-tools
+plugin code runs with your permissions. Files in ~/.alf/plugins/demo-tools:
+
+--- plugin.json (7 lines) ---
+{
+  "name": "demo-tools",
+  "version": "0.1.0",
+  "grant": [
+    "coder"
+  ]
+}
+
+--- plugin.py (4 lines) ---
+def register(api):
+    @api.tool("Count the words in a text.", text=("string", "Text to count"))
+    def word_count(text):
+        return str(len(text.split()))
+
+
+trust and load this plugin? [y/N] n
+

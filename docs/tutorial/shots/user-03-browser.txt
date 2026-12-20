@@ -1,0 +1,21 @@
+❯ open chrome
+
+● Done
+  Chrome is open.                                                                                                       
+
+❯ open LinkedIn in Safari
+● open_browser(browser="safari", url="https://www.linkedin.com")
+  ⎿  opened https://www.linkedin.com in Safari
+
+● Done
+  LinkedIn is open in Safari.                                                                                           
+
+  ✻ Worked for 0s · 1 tool call
+
+❯ /browser
+installed browsers: chrome, firefox, safari, edge, brave, vivaldi
+default: system default | web mail: gmail | fast path: on
+set with: /settings set browser chrome   /settings set mail_web gmail|outlook|office|yahoo|proton|icloud|mailto
+just say: open chrome | open firefox and go to github.com | open chrome and start sending mail to you@example.com about 
+lunch
+

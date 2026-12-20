@@ -1,0 +1,44 @@
+╭───────────────────────────────────────────────╮
+│  ✻ Local Agent                                │
+│    qwen3:8b · http://localhost:11434/v1       │
+│    cwd: ~/projects/alf  │
+╰───────────────────────────────────────────────╯
+  /help for commands · esc then enter = new line · ctrl-c interrupts · RTL mode: native (/rtl)
+
+❯ /help
+talking to Alf:
+  just type (or say) what you want, in English or Persian - e.g. 'open chrome', 'what does service.py do?', 'ساعت چنده؟'
+  Alf answers in the language you used; 'speak Persian' / 'فارسی صحبت کن' / 'answer in English' switches for later 
+replies too
+  voice service (alf --service): silent until called - say 'Alf, <request>' / 'Alfi, <request>' (or 'الف، ...' / 'آلفی، 
+...');
+  just the name -> it says 'Yes?' and waits; 'Alf, stop service' stops it. /voice = a conversation without the wake word
+
+commands:
+  <text>            task for the orchestrator (it picks the right sub-agents)
+  @name <text>      talk to one sub-agent: @coder @tester @reviewer @researcher @writer @designer @downloader @architect
+  open chrome       open a browser by name (chrome, firefox, safari, edge, brave...); also 'open firefox and go to 
+github.com',
+                    'open chrome and start sending mail [to you@example.com] [about ...]' - in the CLI and with the 
+voice service
+  /browser [name] [url]  list installed browsers / open one       /code [--deep] [question]  project map / explain the 
+code with the current model
+  /tools            show which tools each agent has
+  /install [name]   install missing dependencies (asks approval for each); no name = everything that was reported 
+missing
+  /speak            toggle reading replies aloud
+  /tts [install [en|fa]|voices|voice <name>|test]  voices: /tts install adds natural local English (Kokoro) and Persian 
+(Piper) voices
+  /voice [--cam] [--once] [--manual] [sec]  voice conversation: it stops listening when you pause (Enter also stops; 
+--manual = only Enter); Ctrl+C or say 'stop' to exit
+  /service [status|start|stop|install|uninstall]  always-on wake-word ('alf'/'alfi') voice & camera service
+  /camera [prompt]  capture a camera frame and describe or act on it (alias: /see)
+  /rules [show|init|sample|sync]  constraints, rules, and daily platforms/emails config
+  /ws <path>        change workspace
+  /model            list models; /model <name> switches (a new model asks for URL and token);  /model 
+add|token|default|remove
+  /settings         show settings; /settings set <key> <value> [--workspace]   (files: ~/.alf/settings.json, 
+<workspace>/.alf/settings.json)
+  /yes              toggle auto-approve (shell commands, deletes)
+… (17 more lines; type /help to see all)
+

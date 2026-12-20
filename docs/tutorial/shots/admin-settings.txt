@@ -1,0 +1,10 @@
+❯ /settings
+global:    ~/.alf/settings.json (none)
+workspace: ~/projects/alf/.alf/settings.json (none)  - overrides global
+{
+  "models": {}
+}
+
+❯ /settings set max_steps 40
+set max_steps in the global settings
+

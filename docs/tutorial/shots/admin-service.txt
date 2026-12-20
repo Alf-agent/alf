@@ -1,0 +1,6 @@
+❯ /service status
+service: stopped (stopped) | wake words: alf, alfi | cam: False | mic busy: False
+❯ /service install
+  (example, not run here) writes a launchd agent so the wake-word service starts at login
+  remove it again with /service uninstall
+

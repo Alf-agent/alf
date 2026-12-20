@@ -1,0 +1,8 @@
+❯ save my notes into notes/todo.md
+● write_file(path="notes/todo.md", content=…)
+╭──────────────────── Allow? ────────────────────╮
+│ write_file: notes/todo.md (new file, 12 lines) │
+╰────────────────────────────────────────────────╯
+  allow? [y/N] n
+  ⎿  ✗ DECLINED: you did not allow write_file(notes/todo.md). Do not try again.
+

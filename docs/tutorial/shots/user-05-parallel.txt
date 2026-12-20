@@ -1,0 +1,12 @@
+❯ create a Flask API in src/api
+  ▶ started #1
+❯ write unit tests for the login module
+  ⏸ queued #2 (position 1); it starts automatically when the current task finishes.
+❯ + also add a /health endpoint
+  📎 attached to task #1; the orchestrator reads it before its next step
+❯ /queue
+running: nothing
+
+❯ /tasks
+no task sessions yet
+

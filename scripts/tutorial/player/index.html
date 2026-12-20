@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Alf feature tour</title>
+<style>/*@CSS*/</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand">
+      <span class="mark">alf</span>
+      <span class="sub">Feature tour</span>
+    </div>
+    <div class="tabs" id="tabs" role="tablist" aria-label="Audience"></div>
+  </header>
+
+  <div id="ui" class="layout">
+    <nav class="steps" aria-label="Steps">
+      <ol id="steps"></ol>
+    </nav>
+
+    <main class="stage" id="stage">
+      <div class="head">
+        <h1 class="title" id="title" dir="auto"></h1>
+        <p class="count" id="count" aria-live="polite"></p>
+      </div>
+
+      <figure class="window" id="window">
+        <div class="chrome">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="wtitle">alf</span>
+        </div>
+        <div class="prompt" aria-hidden="true"><span class="ps">&rsaquo;</span><span id="typed"></span><span class="caret" id="caret"></span></div>
+        <div class="screen" id="screen">
+          <div class="reveal" id="shot"></div>
+        </div>
+        <div class="autobar" id="autobar"></div>
+      </figure>
+
+      <section class="cap">
+        <p class="caption is-hidden" id="caption" dir="auto"></p>
+        <div class="try" id="try">
+          <span class="try-label">Try it</span>
+          <code id="cmd" dir="ltr"></code>
+          <button type="button" class="btn small" id="copy">Copy</button>
+        </div>
+      </section>
+
+      <footer class="controls">
+        <button type="button" class="btn" id="prev">Previous</button>
+        <button type="button" class="btn primary" id="play" aria-pressed="false">Play</button>
+        <button type="button" class="btn" id="next">Next</button>
+        <div class="progress" role="progressbar" aria-label="Tour progress" aria-valuemin="0" aria-valuemax="100">
+          <i id="bar"></i>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <p class="empty" id="empty" hidden>
+    No steps yet. Put the step files in <code>docs/tutorial/</code> and run
+    <code>python3 scripts/tutorial/build.py</code>.
+  </p>
+</div>
+
+<script type="application/json" id="tutorial-data">/*@DATA*/</script>
+<script>/*@JS*/</script>
+</body>
+</html>

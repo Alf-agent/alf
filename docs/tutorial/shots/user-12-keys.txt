@@ -1,0 +1,13 @@
+❯ /keys
+Keys at the prompt:
+  Enter                       send the prompt (queued if a task is running)
+  Esc, then Enter             new line   (also Option+Enter when Option is set to Esc+)
+  Shift+Enter                 new line   (works once your terminal sends Esc+Enter for it, see below)
+  Ctrl+J  or  + <text>        attach the text to the running task
+  pasted multi-line text      stays in one prompt; press Enter to send it
+
+Your terminal (iterm):
+  iTerm2: Settings > Profiles > Keys > Key Mappings > + > press Shift+Return > Action: Send Hex Code > 0x1b 0x0d
+  Terminals send the same byte for Enter and Shift+Enter unless you map it like this.
+  /keys test   shows what each key sends, to check the mapping (Ctrl+D quits)
+

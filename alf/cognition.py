@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 from .agents import AGENTS, ORCH
@@ -225,6 +226,16 @@ _SLASH_COMMANDS = {
 CFG.setdefault("rtl", "auto")
 
 UIS = {"t0": time.time(), "tools": 0, "session": None}
+_TURN = threading.local()      # per request: parallel voice tasks each time and count their own work
+
+
+def ui_turn_start():
+    _TURN.t0, _TURN.tools = time.time(), 0
+
+
+def _turn():
+    if not hasattr(_TURN, "t0"): ui_turn_start()
+    return _TURN
 
 _RTL_RE = re.compile("[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]")
 
@@ -370,7 +381,7 @@ def ui_prompt():
             reserve_space_for_menu=8,
         )
     else: line = input("❯ ")
-    UIS.update(t0=time.time(), tools=0)
+    UIS.update(t0=time.time(), tools=0); ui_turn_start()
     if _rtl_mode() == "shape" and _has_rtl(line): _say(line.strip(), "grey50", 2, "▸ ")
     return line
 
@@ -382,7 +393,7 @@ def _argv(v):
     return t[:48] + "…" if len(t) > 50 else t
 
 def ui_tool(indent, agent, name, args):
-    UIS["tools"] += 1
+    UIS["tools"] += 1; _turn().tools += 1
     a = ", ".join(f"{k}=…" if k in _HIDE else f'{k}="{_vis(_argv(v))}"' for k, v in args.items())
     who = "" if agent.name == "orchestrator" else agent.name + " › "
     _emit((indent, ""), ("● ", "bold cyan"), (who, "magenta"), (name, "bold"), (f"({a})", "grey62"))
@@ -436,7 +447,9 @@ def ui_answer(reply):
     if files:
         _emit(("  ⎿  ", "grey50"), (f"Files ({len(files)})", "bold"))
         for f in files: _emit(("       ", ""), (f, "cyan"))
-    if UIS["tools"]: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - UIS['t0'])}s · {UIS['tools']} tool call{'s' if UIS['tools'] != 1 else ''}", "grey50"))
+    t = _turn()
+    if t.tools: _emit(("\n  ✻ ", "orange3"), (f"Worked for {int(time.time() - t.t0)}s · {t.tools} tool call{'s' if t.tools != 1 else ''}", "grey50"))
+    ui_turn_start()
     _emit(("", ""))
 
 def _thinking(fn, _agent, _label="is thinking"):

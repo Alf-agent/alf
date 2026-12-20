@@ -1,0 +1,37 @@
+❯ /connect
+  none yet. Examples:
+    /connect add figma --preset figma
+    /connect add mail --preset email --user you@gmail.com --policy ask
+  presets: rest, website, n8n, figma, email, gmail, drive, gcalendar, github, slack, notion, linear, jira   |   secrets:
+/vault   |   log of every call: ~/.alf/audit.log
+
+❯ /connect add demo-api --preset rest --url https://api.example.com --path /v1/ --auth none --policy read --grant 
+researcher
+   saved 'demo-api' (secrets are in the file ~/.alf/vault.json (mode 600, not encrypted; pip install keyring to use the 
+OS keychain); this file keeps only references)
+
+❯ /connect show demo-api
+{
+  "type": "rest",
+  "desc": "REST API",
+  "base_url": "https://api.example.com",
+  "hosts": [
+    "api.example.com"
+  ],
+  "auth": {
+    "type": "none"
+  },
+  "paths": [
+    "/v1/"
+  ],
+  "policy": "read",
+  "grant": [
+    "researcher"
+  ],
+  "local": false,
+  "rate": 30
+}
+
+❯ /connect policy demo-api ask
+   demo-api: GET, plus POST/PUT/PATCH/DELETE after the user approves each call
+

@@ -44,6 +44,9 @@ SITES = {
     "google drive": "https://drive.google.com", "drive": "https://drive.google.com", "google docs": "https://docs.google.com", "calendar": "https://calendar.google.com",
     "maps": "https://maps.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "linkedin": "https://www.linkedin.com",
     "twitter": "https://x.com", "x": "https://x.com", "reddit": "https://www.reddit.com", "wikipedia": "https://www.wikipedia.org",
+    "proton": "https://mail.proton.me", "proton email": "https://mail.proton.me", "proton e-mail": "https://mail.proton.me",
+    "port on email": "https://mail.proton.me", "port on mail": "https://mail.proton.me",   # how speech recognition often hears "Proton Mail"
+    "gmail email": "https://mail.google.com", "outlook email": "https://outlook.live.com/mail/",
     "stackoverflow": "https://stackoverflow.com", "stack overflow": "https://stackoverflow.com", "whatsapp": "https://web.whatsapp.com", "telegram": "https://web.telegram.org",
 }
 MAIL_WEB = {
@@ -66,7 +69,8 @@ def _platform():
 def resolve_browser(name):
     """'Google Chrome' / 'chrome' / 'firefox' / 'browser' -> a key of BROWSERS, 'default', or None."""
     n = " ".join(str(name or "").lower().replace("-", " ").split())
-    if not n: return (CFG.get("browser") or "default").lower()
+    if not n or n in ("default", "the default", "default browser", "open browser", "any", "system", "browser", "web browser", "my browser"):
+        return (CFG.get("browser") or "default").lower()
     if n in BROWSERS: return n
     if n in ALIASES: return ALIASES[n]
     n2 = re.sub(r"\s*(browser|web browser)$", "", n).strip()
@@ -91,7 +95,7 @@ def normalize_url(target):
     """A site name, domain or URL -> an http(s)/mailto URL; text that is no URL becomes a web search. '' stays ''."""
     t = str(target or "").strip().strip("\"'")
     if not t: return ""
-    low = t.lower().rstrip("/. ")
+    low = re.sub(r"^(?:my|the|our)\s+", "", t.lower().rstrip("/. "))
     if low in SITES: return SITES[low]
     squashed = re.sub(r"[\s.-]+", "", low)        # speech often splits names: "Linked In", "You Tube", "Git Hub"
     for name, url in SITES.items():
@@ -180,10 +184,13 @@ def compose_url(service, to="", subject="", body=""):
 @tool("Start writing an email IN THE BROWSER: opens a new, pre-filled compose window (Gmail, Outlook, Yahoo...) in the named browser. "
       "The user reviews and presses Send themselves. Use it for 'open chrome and start sending mail'. To send directly through a connected account use email_send instead.",
       browser=("string", "Browser name (chrome, firefox, safari, ...) or empty for the default", False),
-      to=("string", "Recipient address(es), comma separated (optional)", False),
+      to=("string", "Recipient address(es), comma separated. ONLY addresses the user gave; never invent one - leave empty if unknown", False),
       subject=("string", "Subject (optional)", False), body=("string", "Body text (optional)", False),
       service=("string", "gmail | outlook | office | yahoo | proton | icloud | mailto (empty = guess from settings / connected account)", False))
 def browser_compose_email(browser="", to="", subject="", body="", service=""):
+    # a small model fills in made-up addresses (recipient@example.com): never put those in a real email
+    to = ",".join(x.strip() for x in str(to or "").split(",")
+                  if x.strip() and not re.search(r"@(example|test|domain|email)\.(com|org|net)$|^(recipient|someone|user|name)@", x.strip(), re.I))
     svc = mail_service(service)
     url = compose_url(svc, to, subject, body)
     if svc == "mailto":
@@ -241,7 +248,7 @@ _RX = [
     ("compose", re.compile(_LEAD + _MAIL + rf"(?:\s+to\s+(?P<to>{_EMAIL}))?\s+(?:in|on|with|using|from)\s+(?:the\s+|my\s+)?" + _B + r"(?:\s+browser)?\s*$", re.I)),
     ("search",  re.compile(_LEAD + _OPEN + r"\s+(?:the\s+|my\s+)?" + _B + r"(?:\s+browser)?" + _AND + r"(?:search|google|look up)\s+(?:for\s+)?(?P<q>.+?)\s*$", re.I)),
     ("open",    re.compile(_LEAD + _OPEN + r"\s+(?:the\s+|my\s+)?" + _B + r"(?:\s+browser)?" + _AND + r"(?:go to|goto|open|visit|navigate to|load|show me|show)\s+(?P<u>\S+(?:\s\S+)?)\s*$", re.I)),
-    ("open",    re.compile(_LEAD + r"(?:open|go to|visit|load|show)\s+(?P<u>\S+(?:\s\S+)?)\s+(?:in|on|with|using)\s+(?:the\s+|my\s+)?" + _B + r"(?:\s+browser)?\s*$", re.I)),
+    ("open",    re.compile(_LEAD + r"(?:open|go to|visit|load|show)\s+(?P<u>(?:my\s+|the\s+)?\S+(?:\s\S+){0,2}?)\s+(?:in|on|with|using)\s+(?:the\s+|my\s+)?" + _B + r"(?:\s+browser)?\s*$", re.I)),
     ("open",    re.compile(_LEAD + _OPEN + r"\s+(?:up\s+)?(?:the\s+|my\s+|a\s+)?" + _B + r"(?:\s+browser)?(?:\s+(?:please|now|for me))?\s*$", re.I)),
     ("open",    re.compile(r"^" + _B + r"\s+(?:را|رو)?\s*باز\s*کن\s*$")),
     # Persian "<browser> ro baz kon" that Whisper wrote in English letters ("Chrome Robosco", "Kurum, Ro, Baaz, Korn")

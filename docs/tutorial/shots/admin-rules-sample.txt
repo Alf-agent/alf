@@ -1,0 +1,27 @@
+❯ /rules sample
+  "constraints": {
+    "require_permission_for": [
+      "shell",
+      "write_file",
+      "delete_path",
+      "move_path",
+      "camera",
+      "external_read",
+      "external_write",
+      "email_send",
+      "download",
+      "install"
+    ],
+    "allowed_tools": [],
+    "denied_tools": [],
+    "allowed_paths": [
+      "."
+    ],
+    "blocked_paths": [
+      "~/.ssh",
+      "~/.aws",
+      "~/.gnupg",
+      "~/.alf"
+    ],
+… 99 more lines (run the command again to read the whole file)
+

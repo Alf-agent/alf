@@ -2,6 +2,8 @@
 
 A follow-up that the user explicitly ties to an earlier task resumes THAT task's session; everything else starts clean.
 """
+import json
+import re
 import itertools
 import threading
 import time
@@ -84,6 +86,40 @@ def _session_for(request, session, sid):
     return new(request, sid)
 
 
+_REFERS_BACK = re.compile(
+    r"\b(before|earlier|previous(ly)?|last (time|one|request|task)|again|already|still|you (just )?(opened|made|created|wrote|started|did|found|said|sent)|"
+    r"(that|the same|this) (email|mail|page|tab|site|file|folder|window|browser|app|one|account|document|project)|where were we|continue|resume|"
+    r"what (were|are) you doing|are you (done|finished)|did you)\b"
+    r"|قبل|قبلا|پیش|دوباره|همون|همان|که باز کردی|که ساختی|ادامه بده|چی شد|تموم شد", re.I)
+
+
+def _actions(sess, limit=4):
+    """What a task actually did, in short: the tools it called with their main arguments."""
+    acts = list(getattr(sess, "actions", []))
+    for m in sess.messages:
+        for c in m.get("tool_calls") or []:
+            try:
+                fn = c["function"]; args = json.loads(fn.get("arguments") or "{}")
+                brief = ", ".join(f"{k}={str(v)[:50]}" for k, v in list(args.items())[:3] if v not in ("", None))
+                acts.append(f"{fn['name']}({brief})")
+            except Exception: continue
+    return acts[-limit:]
+
+
+def recent_note(request, current_id=None):
+    """When a request refers to earlier work ('the email you opened before'), give it a short, read-only record of the
+    recent requests: what was asked, what Alf did, and how it ended. Unrelated requests stay fully isolated."""
+    if not _REFERS_BACK.search(str(request or "")): return ""
+    with _LOCK: recent = [x for x in SESSIONS.values() if x.id not in (current_id, SHARED_ID)][-5:]
+    if not recent: return ""
+    lines = []
+    for x in recent:
+        did = "; ".join(_actions(x))
+        lines.append(f"- #{x.id} [{x.outcome}] {x.request[:120]}" + (f" | did: {did}" if did else "") + (f" | result: {x.summary[:140]}" if x.summary else ""))
+    return ("\n\n[RECENT REQUESTS - the user refers to earlier work; use this record to know what they mean. Do not redo finished work "
+            "unless asked. Still-running ones are marked [running].]\n" + "\n".join(lines))
+
+
 def run(content, request, session=None, sid=None):
     """Run one request in its own fresh session, or in `session` when it is an explicit follow-up. Returns the reply."""
     from . import browser, lang, reasoning, runner  # pylint: disable=import-outside-toplevel   (reasoning imports the agent loop, which imports memory -> tasks)
@@ -94,12 +130,15 @@ def run(content, request, session=None, sid=None):
     if quick is not None:
         if lang.target(request) == "fa": quick = lang.quick_fa(quick) or lang.finalize(quick, request)   # "کروم رو باز کن" -> Persian reply
         sess = new(request, sid); sess.turns, sess.outcome, sess.summary = 1, "finished", quick
+        sess.actions = [quick[:120]]
         return quick
     sess = _session_for(request, session, sid)
     lang_note = lang.note(request)              # first: it records "speak Persian" before the system rule is built
     sess.messages[0]["content"] = ORCH.system + lang.system_note(request)
-    sess.messages.append({"role": "user", "content": content + lang_note})
+    sess.messages.append({"role": "user", "content": content + lang_note + recent_note(request, sess.id)})
     sess.turns += 1; sess.outcome = "running"
+    from .cognition import ui_turn_start  # pylint: disable=import-outside-toplevel
+    ui_turn_start()
     runner.EXPECT_BIG.clear()                    # whole-page size checks belong to one task only
     with activate(sess):
         try:

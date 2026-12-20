@@ -1,0 +1,45 @@
+❯ /code
+PROJECT alf: 55 source files, 13406 lines
+languages: python 55 files/13406 lines
+config: pyproject.toml
+entry points: script alf -> alf.cli:main; runnable: agent.py; runnable: alf/__main__.py; runnable: modularize.py; 
+runnable: scripts/release.py; runnable: scripts/tutorial/capture.py
+core modules (imported by most files): alf/core.py (41), alf/settings.py (18), alf/agents.py (15), alf/cognition.py 
+(15), alf/media.py (11), alf/cli.py (10), alf/deps.py (10), alf/memory.py (8)
+import cycles: alf/cognition.py <-> alf/core.py; alf/cognition.py <-> alf/memory.py; alf/connectors.py <-> 
+alf/email_conn.py; alf/core.py <-> alf/settings.py; alf/media.py <-> alf/tts.py; alf/music.py <-> alf/scene.py
+
+[./]
+  agent.py (7 lines) - Launcher kept for compatibility: the code lives in the alf/ package.
+      imports: alf/cli.py
+  modularize.py (226 lines) - Split the single-file agent into the `alf` package.
+      defines: def fail, def to_offsets, def edit, def targets, def defs_of, def loads, def table_for, def table_globals
+…
+[alf/]
+  alf/__init__.py (3 lines) - Alf: a local multi-agent assistant.
+  alf/__main__.py (4 lines)
+      imports: alf/cli.py
+  alf/agents.py (83 lines) - Agent definitions: the orchestrator and the specialist agents.
+      defines: class Agent
+  alf/browser.py (314 lines) - Browser control by name: 'open chrome', 'open firefox and go to github.com', 'open chrome
+and start sending mail'.
+      defines: def _platform, def resolve_browser, def _mac_has, def installed_browsers, def normalize_url, def 
+win_cmd_escape, def _spawn, def launch …
+      imports: alf/agents.py, alf/connectors.py, alf/core.py, alf/settings.py
+  alf/camera.py (479 lines) - Camera capture and multimodal vision analysis tools.
+      defines: def _strip_think, def list_cameras, def default_camera, def _ensure_macos_cam_bin, def 
+_capture_macos_native, def _is_black_frame, def _capture_ffmpeg, def _capture_cv2 …
+      imports: alf/core.py, alf/deps.py, alf/models.py, alf/settings.py
+  alf/cli.py (387 lines) - Command line, REPL, doctor and entry point.
+      defines: def think_act_reflect, def doctor, def _handle_primary_command, def _handle_runtime_command, def 
+_handle_workspace_command, def _handle_command, def _run_task, def _build_multimodal_prompt …
+      imports: alf/agents.py, alf/camera.py, alf/cognition.py, alf/core.py, alf/deps.py, alf/fs.py
+  alf/codebase.py (388 lines) - Understand a project's code and architecture with the CURRENT model (local or cloud).
+      defines: def _words, def _files, def _py_info, def _regex_info, def _modname, def _resolve_py, def _resolve_js, 
+def _is_test …
+      imports: alf/cognition.py, alf/core.py, alf/models.py, alf/settings.py
+  alf/cognition.py (462 lines) - /memory, /skill and /cog commands and agent wiring.
+      defines: def _cog_command, def _show_skills, def _skill_command, def _new_skill, def _add_skill, def _show_skill, 
+def _delete_skill, def _toggle_skill …
+… (90 more lines; type /code to see all)
+

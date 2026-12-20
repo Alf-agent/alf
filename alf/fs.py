@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+from . import core
 from .agents import ORCH
 from .cognition import _emit, _rtl_mode, _say, ui_banner, ui_input
 from .core import CFG, ROOT, confirm, safe, tool
@@ -89,6 +90,10 @@ def ask_user(question):
 
 @tool("Ask the human a question and return the answer.", question=("string", "Question"))
 def ask_user(question):
+    for hook in list(core.ASK_HOOKS):          # in the voice service the question is asked out loud
+        answer = hook(question)
+        if answer is not None:
+            return answer or "(the user gave no answer: continue without it if you can, otherwise finish and say what you need)"
     _emit(("? ", "bold yellow"), ("Question", "bold yellow")); _say(question, "", 2)
     return ui_input("  ❯ ")
 

@@ -128,7 +128,8 @@ def _languages(svc_cfg):
 
 
 def _hint(wake_words):
-    return ", ".join(w.capitalize() for w in wake_words) + "."     # biases Whisper towards spelling the wake word correctly
+    # biases Whisper towards the wake word and the names people say to Alf ("port on email" -> "Proton Mail")
+    return ", ".join(w.capitalize() for w in wake_words) + ". Chrome, Firefox, Safari, Gmail, Proton Mail, Outlook, LinkedIn, YouTube."
 
 
 def _log_heard(text, verdict):
@@ -208,10 +209,42 @@ def _voice_confirm(msg):
 core.CONFIRM_HOOKS.append(_voice_confirm)
 
 
+def _voice_ask(question):
+    """ask_user hook: inside a voice-service task the question is asked out loud and the spoken answer returned."""
+    if not getattr(_TL, "voice", False): return None
+    if _SERVICE.get("state") == "stopped": return ""
+    item = {"ask": True, "msg": str(question), "ev": threading.Event(), "ans": "", "fa": getattr(_TL, "fa", False)}
+    _CONFIRMS.put(item)
+    if threading.current_thread() is _SERVICE.get("loop_thread"): _serve_confirms(_SERVICE.get("cfg") or {})
+    else:
+        _INTERRUPT.set(); item["ev"].wait(120)
+    return item["ans"]
+
+
+core.ASK_HOOKS.append(_voice_ask)
+
+
+def _serve_question(item, cfg_svc):
+    q = re.sub(r"\s+", " ", item["msg"]).strip()
+    print(f"❓ {q}", flush=True)
+    try:
+        _say_aloud(q)
+        heard = _next_heard(15, _languages(cfg_svc), _hint(rules.load_rules().get("wake_words") or ["alf", "alfi"]), since=time.time())
+        ans = extract_wake_command(heard.get("text", ""), None)[1] or heard.get("text", "")
+    except Exception as e:
+        ui_warn(f"could not hear the answer ({e})"); ans = ""
+    _log_heard(ans, "answer")
+    print(f"  ↳ {ans or '(no answer)'}", flush=True)
+    item["ans"] = ans
+    item["ev"].set()
+
+
 def _serve_confirms(cfg_svc):
     """Ask each pending permission question out loud and listen for the answer (runs in the microphone loop)."""
     while not _CONFIRMS.empty():
         item = _CONFIRMS.get()
+        if item.get("ask"):
+            _serve_question(item, cfg_svc); continue
         full = re.sub(r"\s+", " ", item["msg"]).strip()
         short = full if len(full) <= 180 else full[:170].rsplit(" ", 1)[0] + (" … جزئیات روی صفحه" if item["fa"] else " … full details are on screen")
         q = (f"برای این کار اجازه می‌خواهم: {short}. انجام بدهم؟ بگو بله یا نه." if item["fa"]
@@ -221,8 +254,7 @@ def _serve_confirms(cfg_svc):
         try:
             for attempt in range(2):
                 _say_aloud(q if attempt == 0 else ("بله یا نه؟" if item["fa"] else "Yes or no?"))
-                heard = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=8, quiet=True, stdin_stop=False,
-                                               languages=_languages(cfg_svc)).get("text", "").strip()
+                heard = _next_heard(8, _languages(cfg_svc), since=time.time()).get("text", "").strip()   # only what is said after the question
                 _log_heard(heard, "permission answer")
                 ans = parse_yes_no(heard)
                 if ans is not None: break
@@ -246,10 +278,10 @@ def _prepare_wake(cmd, tone, use_cam, cfg_svc):
             return "listening", cmd, tone, False
         fa = _fa(cmd)
         prompt = ("بله؟" if fa else "Yes?") if tries == 0 else ("بفرمایید، گوش می‌دهم." if fa else "I'm listening.")
-        print(f"🔊 {prompt}")
-        _say_aloud(prompt)
-        follow = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=followup_secs, quiet=True, stdin_stop=False,
-                                        languages=_languages(cfg_svc), hint=_hint(wake_words or ["alf", "alfi"]))
+        if not (_EAR["on"] and not _EAR["q"].empty()):          # you already went on talking: no need to ask "Yes?"
+            print(f"🔊 {prompt}")
+            _say_aloud(prompt)
+        follow = _next_heard(followup_secs, _languages(cfg_svc), _hint(wake_words or ["alf", "alfi"]), since=time.time() - 20)
         heard = follow.get("text", "").strip()
         tone = follow.get("tone", "") or tone
         tries += 1
@@ -267,7 +299,7 @@ def _prepare_wake(cmd, tone, use_cam, cfg_svc):
     if cam_needed and is_bare_camera_open(cmd):
         print("📷 Opening camera — I can see you. Speak your order now.")
         _say_aloud("Camera is open and I can see you. Speak your order now.")
-        follow = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=max(followup_secs, 10), quiet=True, stdin_stop=False, languages=_languages(cfg_svc))
+        follow = _next_heard(max(followup_secs, 10), _languages(cfg_svc), since=time.time())
         if follow.get("text"):
             cmd = follow["text"]
             tone = follow.get("tone", "") or tone
@@ -333,6 +365,69 @@ def _handle_wake_utterance(cmd, tone, use_cam, cfg_svc, background=False):
     return "listening"
 
 
+# ---------------------------------------------------------------- continuous listening
+_EAR_ENABLED = True       # record continuously in a background thread (tests switch it off and feed listen_with_cues instead)
+_EAR = {"q": queue.Queue(), "thread": None, "on": False}
+_REAL_LISTEN = media.listen_with_cues
+
+
+def _ear_loop(stop_ev, avoid_collision, foreground):
+    """Keeps the microphone open between utterances: each one is queued while earlier ones are still being transcribed,
+    so 'Alfi' said while Alf is busy understanding something else is never lost."""
+    last_check, yielded, q = 0.0, False, _EAR["q"]
+    while not stop_ev.is_set():
+        if media.is_speaking():
+            stop_ev.wait(0.1); continue                         # never record Alf's own voice
+        if avoid_collision and time.time() - last_check > 20:   # another app (a call, dictation) may want the microphone
+            stop_ev.wait(1.6); last_check = time.time()          # our own recorder must be closed for a moment to see that
+            if media.is_mic_busy_by_other():
+                _SERVICE["state"] = "mic_busy"
+                if foreground and not yielded:
+                    print("  ⏸ microphone is in use by another app (a call, dictation, a browser tab, another Alf…) — waiting until it's free", flush=True)
+                yielded = True; last_check = 0.0; stop_ev.wait(1.2); continue
+            if yielded and foreground: print("  ▶ microphone is free again — resuming wake-word listening", flush=True)
+            yielded = False
+        media.SPEECH_STARTED.clear()
+        try:
+            path = media.record_utterance(silence_sec=max(media.voice_silence_sec(), 0.9), start_timeout_sec=15,
+                                          stop_event=_AnyEvent(stop_ev, media.SPEECH_STARTED))
+        except Exception as e:
+            if foreground: ui_warn(f"service mic pause: {e}")
+            stop_ev.wait(2.0); continue
+        if not path: continue
+        if media.SPEECH_STARTED.is_set():                       # Alf started talking during it: that recording has its voice
+            media.discard_utterance(path); continue
+        q.put((path, time.time(), dict(media._LAST_REC)))  # pylint: disable=protected-access
+        while q.qsize() > 4:                                    # far behind: drop the oldest
+            try: media.discard_utterance(q.get_nowait()[0])
+            except queue.Empty: break
+
+
+def _drain_ear():
+    while True:
+        try: media.discard_utterance(_EAR["q"].get_nowait()[0])
+        except queue.Empty: return
+
+
+def _next_heard(timeout, languages, hint="", accept=None, since=0.0):
+    """The next thing the user says (transcribed). With continuous listening it comes from the queue; utterances that ended
+    before `since` are skipped (a permission answer must be said AFTER the question). Returns {'text': ...} ('' = nothing)."""
+    if not _EAR["on"]:
+        return media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=timeout, quiet=True, stdin_stop=False,
+                                      languages=languages, hint=hint)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try: path, ended, timing = _EAR["q"].get(timeout=0.25)
+        except queue.Empty: continue
+        try:
+            if ended < since: continue
+            res = media.transcribe_utterance(path, hint=hint, languages=languages, accept=accept)
+            media._LAST_REC.update({k: v for k, v in timing.items() if k in ("secs", "reason", "speech")})  # pylint: disable=protected-access
+            return res
+        finally: media.discard_utterance(path)
+    return {"text": "", "tone": ""}
+
+
 def run_service(stop_event=None, use_cam=False, foreground=True):
     """Run the always-on wake-word ('alf' / 'alfi') voice + camera service."""
     media.ensure_stt_ready()
@@ -376,9 +471,15 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
     yielded_msg = False
     announced_listen = False
     busy_ticks = 0
+    # continuous listening needs the real microphone: when listen_with_cues is replaced (tests feed it), keep the old loop
+    _EAR["on"] = bool(_EAR_ENABLED and svc_cfg.get("continuous_listening", True) and media.listen_with_cues is _REAL_LISTEN)
+    if _EAR["on"]:
+        _drain_ear()
+        _EAR["thread"] = threading.Thread(target=_ear_loop, args=(stop_ev, avoid_collision, foreground), daemon=True, name="alf-ear")
+        _EAR["thread"].start()
     try:
         while not stop_ev.is_set():
-            if avoid_collision and media.is_mic_busy_by_other():
+            if not _EAR["on"] and avoid_collision and media.is_mic_busy_by_other():
                 _SERVICE["state"] = "mic_busy"
                 announced_listen = False
                 busy_ticks += 1
@@ -394,7 +495,7 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
 
             try: _serve_confirms(svc_cfg)               # a running request is waiting for your yes / no
             except Exception as e: ui_warn(f"permission question failed: {e}")
-            while media.is_speaking() and not stop_ev.is_set() and _CONFIRMS.empty():
+            while not _EAR["on"] and media.is_speaking() and not stop_ev.is_set() and _CONFIRMS.empty():
                 stop_ev.wait(0.2)                       # don't listen while Alf talks: it would hear itself
             in_convo = time.time() < convo_until
             _SERVICE["state"] = "listening"
@@ -404,8 +505,20 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
             if foreground and not announced_listen:
                 print(f"🎙️  Listening for {' / '.join(wake_words)}...", flush=True)
                 announced_listen = True
-            media.SPEECH_STARTED.clear()
-            try:
+            if _EAR["on"]:
+                try: path, ended, timing = _EAR["q"].get(timeout=0.5)
+                except queue.Empty: continue
+                try:
+                    heard_info = media.transcribe_utterance(path, hint=hint, languages=langs,
+                                                            accept=None if time.time() < convo_until else accept)
+                    media._LAST_REC.update({k: v for k, v in timing.items() if k in ("secs", "reason", "speech")})  # pylint: disable=protected-access
+                except Exception as e:
+                    ui_warn(f"could not transcribe: {e}"); continue
+                finally: media.discard_utterance(path)
+                in_convo = ended < convo_until
+            else:
+              media.SPEECH_STARTED.clear()
+              try:
                 heard_info = media.listen_with_cues(
                     seconds=0,
                     auto_stop=True,
@@ -417,21 +530,21 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
                     stdin_stop=False,
                     stop_event=_AnyEvent(stop_ev, _INTERRUPT, media.SPEECH_STARTED),   # Alf started talking: stop, it would hear itself
                 )
-            except KeyboardInterrupt:
+              except KeyboardInterrupt:
                 break
-            except Exception as e:
+              except Exception as e:
                 _SERVICE["state"] = f"waiting ({type(e).__name__})"
                 announced_listen = False
                 if foreground: ui_warn(f"service mic pause: {e}")
                 stop_ev.wait(2.0)
                 continue
-            if _INTERRUPT.is_set():                     # a permission question cut this listen short: ask it first
+              if _INTERRUPT.is_set():                     # a permission question cut this listen short: ask it first
                 _INTERRUPT.clear(); announced_listen = False
                 continue
 
             heard = heard_info.get("text", "").strip()
             tone = heard_info.get("tone", "")
-            if media.SPEECH_STARTED.is_set() or (heard and media.is_own_echo(heard)):
+            if (not _EAR["on"] and media.SPEECH_STARTED.is_set()) or (heard and media.is_own_echo(heard)):
                 if heard: _log_heard(heard, "own voice")
                 announced_listen = False
                 continue                                # Alf's own answer came back through the microphone
@@ -474,6 +587,10 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
                 ui_warn(f"service task error: {e}")
     finally:
         _SERVICE["state"] = "stopped"
+        stop_ev.set()                                   # also stops the recorder thread
+        if _EAR["thread"] is not None: _EAR["thread"].join(timeout=20)
+        _EAR["on"], _EAR["thread"] = False, None
+        _drain_ear()
         while not _CONFIRMS.empty():                    # nobody is listening any more: pending questions are answered "no"
             item = _CONFIRMS.get(); item["ans"] = False; item["ev"].set()
         busy = [t for t in threading.enumerate() if t.name.startswith("alf-voice-task-")]

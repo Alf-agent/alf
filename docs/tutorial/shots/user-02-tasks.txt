@@ -1,0 +1,39 @@
+❯ create a README.md for this project
+  ✓ Got it, working on it…
+● list_dir(path=".")
+  ⎿  Listed 5 entries
+● write_file(path="README.md", content=…)
+  ⎿  wrote README.md (42 lines)
+
+● Done
+  I wrote README.md: what the project does, how to install it and how to run it.                                        
+  ⎿  Files (1)
+       README.md
+
+  ✻ Worked for 0s · 2 tool calls
+
+❯ what does service.py do?
+● explain_code(path="alf/service.py")
+  ⎿  Always-on wake-word listener: waits for "Alf", then runs the request.
+
+● Done
+  service.py runs the always-on voice service. It listens silently, and when it hears "Alf" or "Alfi" it sends the rest 
+  of the sentence to the orchestrator and speaks the answer.                                                            
+
+  ✻ Worked for 0s · 1 tool call
+
+❯ ساعت چنده؟
+
+● Done
+‏الان ساعت ۱۴:۳۰ است.
+
+❯ answer in English
+
+● Done
+  Okay, from now on I will answer in English.                                                                           
+
+❯ what time is it?
+
+● Done
+  It is 2:30 PM.
+

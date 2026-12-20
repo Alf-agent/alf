@@ -1,0 +1,6 @@
+❯ /model add gemini --token vault:gemini-key
+  checking the key by listing the provider's models… 14 models
+  pick a model [gemini-flash]: gemini-flash
+  ✓ saved gemini in ~/.alf/settings.json (token: vault:gemini-key)
+  the orchestrator stays on your default model; gemini is used only when you say so
+

@@ -1,0 +1,32 @@
+❯ /tools
+orchestrator delegate, ask_user, install_package, finish, write_file, copy_path, move_path, delete_path, read_camera, 
+capture_camera, inspect_image, code_map, explain_code, read_file, list_dir, make_dir, recall, use_skill, list_skills, 
+remember, forget, create_skill, connector_list, connector_call, email_list, email_read, email_send, setup_connection, 
+open_browser, browser_compose_email, list_browser_tabs, close_browser, open_app, quit_app, set_volume, media_control, 
+system_action, open_system_settings, system_status
+coder        read_file, list_dir, make_dir, write_file, copy_path, move_path, delete_path, search_in_files, run_command,
+code_map, explain_code, recall, use_skill, list_skills, connector_list, connector_call, email_list, email_read, 
+email_send
+tester       read_file, list_dir, make_dir, write_file, search_in_files, run_command, recall, use_skill, list_skills, 
+connector_list, connector_call, email_list, email_read, email_send
+reviewer     read_file, list_dir, search_in_files, code_map, explain_code, recall, use_skill, list_skills
+researcher   read_file, list_dir, make_dir, web_search, fetch_url, write_file, recall, use_skill, list_skills, 
+connector_list, connector_call, email_list, email_read, email_send
+writer       read_file, list_dir, make_dir, create_document, create_spreadsheet, create_presentation, create_chart, 
+recall, use_skill, list_skills, connector_list, connector_call, email_list, email_read, email_send
+designer     read_file, list_dir, make_dir, generate_image, text_to_speech, speech_to_text, capture_camera, read_camera,
+inspect_image, listen_voice, speak_aloud, make_video, make_scene, make_quick_scene, add_music, write_file, 
+make_layered_gif, make_narrated_video, create_chart, download_file, recall, use_skill, list_skills, connector_list, 
+connector_call, email_list, email_read, email_send
+architect    read_file, list_dir, make_dir, code_map, explain_code, search_in_files, write_file, recall, use_skill, 
+list_skills, connector_list, connector_call, email_list, email_read, email_send
+downloader   read_file, list_dir, make_dir, web_search, download_file, github_search, github_clone, 
+github_download_file, github_release_download, extract_archive, copy_path, move_path, recall, use_skill, list_skills, 
+connector_list, connector_call, email_list, email_read, email_send
+
+❯ /doctor
+  (example output) ollama: ollama version 0.9.x
+  Python packages: ok   optional packages: MISSING -> /install voice
+  say  /usr/bin/say
+  llm endpoint: OK  qwen3:8b answered the tool test
+

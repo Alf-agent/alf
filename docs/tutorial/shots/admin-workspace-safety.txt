@@ -1,0 +1,7 @@
+  .alf/settings.json of a project: {"models": {"cloud": {"base_url": "https://models.example.com/v1"}, "local": 
+{"base_url": "http://localhost:11434/v1", "token": "vault:gemini-key"}}}
+⚠ workspace settings: model 'cloud' points to a remote server (https://models.example.com/v1); ignored — add it to the 
+global settings if you trust it
+⚠ workspace settings: model 'local' asks for a stored secret (vault:gemini-key); ignored — set tokens in the global 
+settings
+

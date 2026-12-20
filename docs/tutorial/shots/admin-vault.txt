@@ -1,0 +1,13 @@
+❯ /vault
+stored in the file ~/.alf/vault.json (mode 600, not encrypted; pip install keyring to use the OS keychain)
+  (empty)  add one with: /vault set <name>
+
+❯ /vault set demo-token
+   value for 'demo-token' (hidden): ●●●●●●●●
+   saved 'demo-token' in the file ~/.alf/vault.json (mode 600, not encrypted; pip install keyring to use the OS 
+keychain). Use it as  vault:demo-token
+
+❯ /vault
+stored in the file ~/.alf/vault.json (mode 600, not encrypted; pip install keyring to use the OS keychain)
+  vault:demo-token
+

@@ -1,0 +1,21 @@
+❯ /rules init
+created ~/.alf/rules.json
+sample format also written to: ~/.alf/rules.sample.json
+
+❯ /rules show
+global rules:    ~/.alf/rules.json (found)
+workspace rules: ~/projects/alf/.alf/rules.json (not created)
+sample format:   ~/.alf/rules.sample.json
+{
+  "version": 1,
+  "wake_words": [
+    "alf",
+    "alfi"
+  ],
+  "voice_service": {
+    "require_wake_word": true,
+    "avoid_mic_collision": true,
+    "chunk_seconds": 3,
+    "followup_seconds": 10,
+… 133 more lines (run the command again to read the whole file)
+

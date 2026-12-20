@@ -1,0 +1,8 @@
+❯ /voice
+🎙️  Hi, I started listening.
+✓ Finished listening.
+🎙️  You said: "what's on my calendar tomorrow?"
+
+● Done
+  You have a dentist appointment at 10:00 and a team call at 16:00.
+

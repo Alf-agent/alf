@@ -1,0 +1,15 @@
+🟢 Alf always-on service started (wake words: alf, alfi | camera: on demand)
+   Avoids microphone collisions with other apps automatically. Press Ctrl+C to stop.
+   Languages: en, fa (rules.json voice_service.languages)
+
+   How to talk to me — I stay silent until you call my name:
+     • "Alf, open Chrome"  ·  "Alfi, what time is it in the US?"  ·  "الف، کروم رو باز کن"
+     • just "Alfi" → I say "Yes?" and wait 10 s for your request
+     • I answer in the language you speak; "Alf, speak Persian" / "Alf, answer in English" switches
+     • "Alf, stop service" stops me  ·  speech without my name is ignored (logged in ~/.alf/voice.log)
+
+🎙️  Listening for alf / alfi...
+🎙️  [wake] open chrome
+🔊 Got it. (voice received — working on your request)
+✓ Chrome is open.
+

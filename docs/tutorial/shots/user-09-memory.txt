@@ -1,0 +1,6 @@
+❯ /memory
+think/act/reflect: ON | memory dir: ~/.agent_memory
+working: - | tools used: 0 | errors: 0
+semantic: 0 facts | episodic: 0 episodes | skills: 0
+/memory add <fact> | forget <id> | clear semantic|episodic|working|all     /skills   /cog on|off
+

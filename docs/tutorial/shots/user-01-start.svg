@@ -1,0 +1,235 @@
+<svg class="rich-terminal" viewBox="0 0 1482 1123.6" xmlns="http://www.w3.org/2000/svg">
+    <!-- Generated with Rich https://www.textualize.io -->
+    <style>
+
+    @font-face {
+        font-family: "Fira Code";
+        src: local("FiraCode-Regular"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Regular.woff2") format("woff2"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Regular.woff") format("woff");
+        font-style: normal;
+        font-weight: 400;
+    }
+    @font-face {
+        font-family: "Fira Code";
+        src: local("FiraCode-Bold"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Bold.woff2") format("woff2"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Bold.woff") format("woff");
+        font-style: bold;
+        font-weight: 700;
+    }
+
+    .terminal-2350143481-matrix {
+        font-family: Fira Code, monospace;
+        font-size: 20px;
+        line-height: 24.4px;
+        font-variant-east-asian: full-width;
+    }
+
+    .terminal-2350143481-title {
+        font-size: 18px;
+        font-weight: bold;
+        font-family: arial;
+    }
+
+    .terminal-2350143481-r1 { fill: #d78700 }
+.terminal-2350143481-r2 { fill: #c5c8c6 }
+.terminal-2350143481-r3 { fill: #d78700;font-weight: bold }
+.terminal-2350143481-r4 { fill: #c5c8c6;font-weight: bold }
+.terminal-2350143481-r5 { fill: #9e9e9e }
+.terminal-2350143481-r6 { fill: #808080 }
+    </style>
+
+    <defs>
+    <clipPath id="terminal-2350143481-clip-terminal">
+      <rect x="0" y="0" width="1463.0" height="1072.6" />
+    </clipPath>
+    <clipPath id="terminal-2350143481-line-0">
+    <rect x="0" y="1.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-1">
+    <rect x="0" y="25.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-2">
+    <rect x="0" y="50.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-3">
+    <rect x="0" y="74.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-4">
+    <rect x="0" y="99.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-5">
+    <rect x="0" y="123.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-6">
+    <rect x="0" y="147.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-7">
+    <rect x="0" y="172.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-8">
+    <rect x="0" y="196.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-9">
+    <rect x="0" y="221.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-10">
+    <rect x="0" y="245.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-11">
+    <rect x="0" y="269.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-12">
+    <rect x="0" y="294.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-13">
+    <rect x="0" y="318.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-14">
+    <rect x="0" y="343.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-15">
+    <rect x="0" y="367.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-16">
+    <rect x="0" y="391.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-17">
+    <rect x="0" y="416.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-18">
+    <rect x="0" y="440.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-19">
+    <rect x="0" y="465.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-20">
+    <rect x="0" y="489.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-21">
+    <rect x="0" y="513.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-22">
+    <rect x="0" y="538.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-23">
+    <rect x="0" y="562.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-24">
+    <rect x="0" y="587.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-25">
+    <rect x="0" y="611.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-26">
+    <rect x="0" y="635.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-27">
+    <rect x="0" y="660.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-28">
+    <rect x="0" y="684.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-29">
+    <rect x="0" y="709.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-30">
+    <rect x="0" y="733.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-31">
+    <rect x="0" y="757.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-32">
+    <rect x="0" y="782.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-33">
+    <rect x="0" y="806.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-34">
+    <rect x="0" y="831.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-35">
+    <rect x="0" y="855.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-36">
+    <rect x="0" y="879.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-37">
+    <rect x="0" y="904.3" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-38">
+    <rect x="0" y="928.7" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-39">
+    <rect x="0" y="953.1" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-40">
+    <rect x="0" y="977.5" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-41">
+    <rect x="0" y="1001.9" width="1464" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-2350143481-line-42">
+    <rect x="0" y="1026.3" width="1464" height="24.65"/>
+            </clipPath>
+    </defs>
+
+    <rect fill="#292929" stroke="rgba(255,255,255,0.35)" stroke-width="1" x="1" y="1" width="1480" height="1121.6" rx="8"/><text class="terminal-2350143481-title" fill="#c5c8c6" text-anchor="middle" x="740" y="27">Alf:&#160;first&#160;start</text>
+            <g transform="translate(26,22)">
+            <circle cx="0" cy="0" r="7" fill="#ff5f57"/>
+            <circle cx="22" cy="0" r="7" fill="#febc2e"/>
+            <circle cx="44" cy="0" r="7" fill="#28c840"/>
+            </g>
+        
+    <g transform="translate(9, 41)" clip-path="url(#terminal-2350143481-clip-terminal)">
+    
+    <g class="terminal-2350143481-matrix">
+    <text class="terminal-2350143481-r1" x="0" y="20" textLength="597.8" clip-path="url(#terminal-2350143481-line-0)">╭───────────────────────────────────────────────╮</text><text class="terminal-2350143481-r2" x="1464" y="20" textLength="12.2" clip-path="url(#terminal-2350143481-line-0)">
+</text><text class="terminal-2350143481-r1" x="0" y="44.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-1)">│</text><text class="terminal-2350143481-r3" x="36.6" y="44.4" textLength="24.4" clip-path="url(#terminal-2350143481-line-1)">✻&#160;</text><text class="terminal-2350143481-r4" x="61" y="44.4" textLength="134.2" clip-path="url(#terminal-2350143481-line-1)">Local&#160;Agent</text><text class="terminal-2350143481-r1" x="585.6" y="44.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-1)">│</text><text class="terminal-2350143481-r2" x="1464" y="44.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-1)">
+</text><text class="terminal-2350143481-r1" x="0" y="68.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-2)">│</text><text class="terminal-2350143481-r5" x="36.6" y="68.8" textLength="463.6" clip-path="url(#terminal-2350143481-line-2)">&#160;&#160;qwen3:8b&#160;·&#160;http://localhost:11434/v1</text><text class="terminal-2350143481-r1" x="585.6" y="68.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-2)">│</text><text class="terminal-2350143481-r2" x="1464" y="68.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-2)">
+</text><text class="terminal-2350143481-r1" x="0" y="93.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-3)">│</text><text class="terminal-2350143481-r5" x="36.6" y="93.2" textLength="256.2" clip-path="url(#terminal-2350143481-line-3)">&#160;&#160;cwd:&#160;~/projects/alf</text><text class="terminal-2350143481-r1" x="317.2" y="93.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-3)">│</text><text class="terminal-2350143481-r2" x="1464" y="93.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-3)">
+</text><text class="terminal-2350143481-r1" x="0" y="117.6" textLength="597.8" clip-path="url(#terminal-2350143481-line-4)">╰───────────────────────────────────────────────╯</text><text class="terminal-2350143481-r2" x="1464" y="117.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-4)">
+</text><text class="terminal-2350143481-r6" x="0" y="142" textLength="1146.8" clip-path="url(#terminal-2350143481-line-5)">&#160;&#160;/help&#160;for&#160;commands&#160;·&#160;esc&#160;then&#160;enter&#160;=&#160;new&#160;line&#160;·&#160;ctrl-c&#160;interrupts&#160;·&#160;RTL&#160;mode:&#160;native&#160;(/rtl)</text><text class="terminal-2350143481-r2" x="1464" y="142" textLength="12.2" clip-path="url(#terminal-2350143481-line-5)">
+</text><text class="terminal-2350143481-r2" x="1464" y="166.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-6)">
+</text><text class="terminal-2350143481-r3" x="0" y="190.8" textLength="24.4" clip-path="url(#terminal-2350143481-line-7)">❯&#160;</text><text class="terminal-2350143481-r4" x="24.4" y="190.8" textLength="61" clip-path="url(#terminal-2350143481-line-7)">/help</text><text class="terminal-2350143481-r2" x="1464" y="190.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-7)">
+</text><text class="terminal-2350143481-r2" x="0" y="215.2" textLength="183" clip-path="url(#terminal-2350143481-line-8)">talking&#160;to&#160;Alf:</text><text class="terminal-2350143481-r2" x="1464" y="215.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-8)">
+</text><text class="terminal-2350143481-r2" x="0" y="239.6" textLength="1464" clip-path="url(#terminal-2350143481-line-9)">&#160;&#160;just&#160;type&#160;(or&#160;say)&#160;what&#160;you&#160;want,&#160;in&#160;English&#160;or&#160;Persian&#160;-&#160;e.g.&#160;&#x27;open&#160;chrome&#x27;,&#160;&#x27;what&#160;does&#160;service.py&#160;do?&#x27;,&#160;&#x27;ساعت&#160;چنده؟&#x27;</text><text class="terminal-2350143481-r2" x="1464" y="239.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-9)">
+</text><text class="terminal-2350143481-r2" x="0" y="264" textLength="1403" clip-path="url(#terminal-2350143481-line-10)">&#160;&#160;Alf&#160;answers&#160;in&#160;the&#160;language&#160;you&#160;used;&#160;&#x27;speak&#160;Persian&#x27;&#160;/&#160;&#x27;فارسی&#160;صحبت&#160;کن&#x27;&#160;/&#160;&#x27;answer&#160;in&#160;English&#x27;&#160;switches&#160;for&#160;later&#160;</text><text class="terminal-2350143481-r2" x="1464" y="264" textLength="12.2" clip-path="url(#terminal-2350143481-line-10)">
+</text><text class="terminal-2350143481-r2" x="0" y="288.4" textLength="134.2" clip-path="url(#terminal-2350143481-line-11)">replies&#160;too</text><text class="terminal-2350143481-r2" x="1464" y="288.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-11)">
+</text><text class="terminal-2350143481-r2" x="0" y="312.8" textLength="1464" clip-path="url(#terminal-2350143481-line-12)">&#160;&#160;voice&#160;service&#160;(alf&#160;--service):&#160;silent&#160;until&#160;called&#160;-&#160;say&#160;&#x27;Alf,&#160;&lt;request&gt;&#x27;&#160;/&#160;&#x27;Alfi,&#160;&lt;request&gt;&#x27;&#160;(or&#160;&#x27;الف،&#160;...&#x27;&#160;/&#160;&#x27;آلفی،&#160;</text><text class="terminal-2350143481-r2" x="1464" y="312.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-12)">
+</text><text class="terminal-2350143481-r2" x="0" y="337.2" textLength="73.2" clip-path="url(#terminal-2350143481-line-13)">...&#x27;);</text><text class="terminal-2350143481-r2" x="1464" y="337.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-13)">
+</text><text class="terminal-2350143481-r2" x="0" y="361.6" textLength="1464" clip-path="url(#terminal-2350143481-line-14)">&#160;&#160;just&#160;the&#160;name&#160;-&gt;&#160;it&#160;says&#160;&#x27;Yes?&#x27;&#160;and&#160;waits;&#160;&#x27;Alf,&#160;stop&#160;service&#x27;&#160;stops&#160;it.&#160;/voice&#160;=&#160;a&#160;conversation&#160;without&#160;the&#160;wake&#160;word</text><text class="terminal-2350143481-r2" x="1464" y="361.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-14)">
+</text><text class="terminal-2350143481-r2" x="1464" y="386" textLength="12.2" clip-path="url(#terminal-2350143481-line-15)">
+</text><text class="terminal-2350143481-r2" x="0" y="410.4" textLength="109.8" clip-path="url(#terminal-2350143481-line-16)">commands:</text><text class="terminal-2350143481-r2" x="1464" y="410.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-16)">
+</text><text class="terminal-2350143481-r2" x="0" y="434.8" textLength="939.4" clip-path="url(#terminal-2350143481-line-17)">&#160;&#160;&lt;text&gt;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;task&#160;for&#160;the&#160;orchestrator&#160;(it&#160;picks&#160;the&#160;right&#160;sub-agents)</text><text class="terminal-2350143481-r2" x="1464" y="434.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-17)">
+</text><text class="terminal-2350143481-r2" x="0" y="459.2" textLength="1464" clip-path="url(#terminal-2350143481-line-18)">&#160;&#160;@name&#160;&lt;text&gt;&#160;&#160;&#160;&#160;&#160;&#160;talk&#160;to&#160;one&#160;sub-agent:&#160;@coder&#160;@tester&#160;@reviewer&#160;@researcher&#160;@writer&#160;@designer&#160;@downloader&#160;@architect</text><text class="terminal-2350143481-r2" x="1464" y="459.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-18)">
+</text><text class="terminal-2350143481-r2" x="0" y="483.6" textLength="1403" clip-path="url(#terminal-2350143481-line-19)">&#160;&#160;open&#160;chrome&#160;&#160;&#160;&#160;&#160;&#160;&#160;open&#160;a&#160;browser&#160;by&#160;name&#160;(chrome,&#160;firefox,&#160;safari,&#160;edge,&#160;brave...);&#160;also&#160;&#x27;open&#160;firefox&#160;and&#160;go&#160;to&#160;</text><text class="terminal-2350143481-r2" x="1464" y="483.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-19)">
+</text><text class="terminal-2350143481-r2" x="0" y="508" textLength="146.4" clip-path="url(#terminal-2350143481-line-20)">github.com&#x27;,</text><text class="terminal-2350143481-r2" x="1464" y="508" textLength="12.2" clip-path="url(#terminal-2350143481-line-20)">
+</text><text class="terminal-2350143481-r2" x="0" y="532.4" textLength="1415.2" clip-path="url(#terminal-2350143481-line-21)">&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#x27;open&#160;chrome&#160;and&#160;start&#160;sending&#160;mail&#160;[to&#160;you@example.com]&#160;[about&#160;...]&#x27;&#160;-&#160;in&#160;the&#160;CLI&#160;and&#160;with&#160;the&#160;</text><text class="terminal-2350143481-r2" x="1464" y="532.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-21)">
+</text><text class="terminal-2350143481-r2" x="0" y="556.8" textLength="158.6" clip-path="url(#terminal-2350143481-line-22)">voice&#160;service</text><text class="terminal-2350143481-r2" x="1464" y="556.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-22)">
+</text><text class="terminal-2350143481-r2" x="0" y="581.2" textLength="1451.8" clip-path="url(#terminal-2350143481-line-23)">&#160;&#160;/browser&#160;[name]&#160;[url]&#160;&#160;list&#160;installed&#160;browsers&#160;/&#160;open&#160;one&#160;&#160;&#160;&#160;&#160;&#160;&#160;/code&#160;[--deep]&#160;[question]&#160;&#160;project&#160;map&#160;/&#160;explain&#160;the&#160;</text><text class="terminal-2350143481-r2" x="1464" y="581.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-23)">
+</text><text class="terminal-2350143481-r2" x="0" y="605.6" textLength="329.4" clip-path="url(#terminal-2350143481-line-24)">code&#160;with&#160;the&#160;current&#160;model</text><text class="terminal-2350143481-r2" x="1464" y="605.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-24)">
+</text><text class="terminal-2350143481-r2" x="0" y="630" textLength="622.2" clip-path="url(#terminal-2350143481-line-25)">&#160;&#160;/tools&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;show&#160;which&#160;tools&#160;each&#160;agent&#160;has</text><text class="terminal-2350143481-r2" x="1464" y="630" textLength="12.2" clip-path="url(#terminal-2350143481-line-25)">
+</text><text class="terminal-2350143481-r2" x="0" y="654.4" textLength="1390.8" clip-path="url(#terminal-2350143481-line-26)">&#160;&#160;/install&#160;[name]&#160;&#160;&#160;install&#160;missing&#160;dependencies&#160;(asks&#160;approval&#160;for&#160;each);&#160;no&#160;name&#160;=&#160;everything&#160;that&#160;was&#160;reported&#160;</text><text class="terminal-2350143481-r2" x="1464" y="654.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-26)">
+</text><text class="terminal-2350143481-r2" x="0" y="678.8" textLength="85.4" clip-path="url(#terminal-2350143481-line-27)">missing</text><text class="terminal-2350143481-r2" x="1464" y="678.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-27)">
+</text><text class="terminal-2350143481-r2" x="0" y="703.2" textLength="585.6" clip-path="url(#terminal-2350143481-line-28)">&#160;&#160;/speak&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;toggle&#160;reading&#160;replies&#160;aloud</text><text class="terminal-2350143481-r2" x="1464" y="703.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-28)">
+</text><text class="terminal-2350143481-r2" x="0" y="727.6" textLength="1464" clip-path="url(#terminal-2350143481-line-29)">&#160;&#160;/tts&#160;[install&#160;[en|fa]|voices|voice&#160;&lt;name&gt;|test]&#160;&#160;voices:&#160;/tts&#160;install&#160;adds&#160;natural&#160;local&#160;English&#160;(Kokoro)&#160;and&#160;Persian&#160;</text><text class="terminal-2350143481-r2" x="1464" y="727.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-29)">
+</text><text class="terminal-2350143481-r2" x="0" y="752" textLength="170.8" clip-path="url(#terminal-2350143481-line-30)">(Piper)&#160;voices</text><text class="terminal-2350143481-r2" x="1464" y="752" textLength="12.2" clip-path="url(#terminal-2350143481-line-30)">
+</text><text class="terminal-2350143481-r2" x="0" y="776.4" textLength="1427.4" clip-path="url(#terminal-2350143481-line-31)">&#160;&#160;/voice&#160;[--cam]&#160;[--once]&#160;[--manual]&#160;[sec]&#160;&#160;voice&#160;conversation:&#160;it&#160;stops&#160;listening&#160;when&#160;you&#160;pause&#160;(Enter&#160;also&#160;stops;&#160;</text><text class="terminal-2350143481-r2" x="1464" y="776.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-31)">
+</text><text class="terminal-2350143481-r2" x="0" y="800.8" textLength="634.4" clip-path="url(#terminal-2350143481-line-32)">--manual&#160;=&#160;only&#160;Enter);&#160;Ctrl+C&#160;or&#160;say&#160;&#x27;stop&#x27;&#160;to&#160;exit</text><text class="terminal-2350143481-r2" x="1464" y="800.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-32)">
+</text><text class="terminal-2350143481-r2" x="0" y="825.2" textLength="1305.4" clip-path="url(#terminal-2350143481-line-33)">&#160;&#160;/service&#160;[status|start|stop|install|uninstall]&#160;&#160;always-on&#160;wake-word&#160;(&#x27;alf&#x27;/&#x27;alfi&#x27;)&#160;voice&#160;&amp;&#160;camera&#160;service</text><text class="terminal-2350143481-r2" x="1464" y="825.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-33)">
+</text><text class="terminal-2350143481-r2" x="0" y="849.6" textLength="1000.4" clip-path="url(#terminal-2350143481-line-34)">&#160;&#160;/camera&#160;[prompt]&#160;&#160;capture&#160;a&#160;camera&#160;frame&#160;and&#160;describe&#160;or&#160;act&#160;on&#160;it&#160;(alias:&#160;/see)</text><text class="terminal-2350143481-r2" x="1464" y="849.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-34)">
+</text><text class="terminal-2350143481-r2" x="0" y="874" textLength="1061.4" clip-path="url(#terminal-2350143481-line-35)">&#160;&#160;/rules&#160;[show|init|sample|sync]&#160;&#160;constraints,&#160;rules,&#160;and&#160;daily&#160;platforms/emails&#160;config</text><text class="terminal-2350143481-r2" x="1464" y="874" textLength="12.2" clip-path="url(#terminal-2350143481-line-35)">
+</text><text class="terminal-2350143481-r2" x="0" y="898.4" textLength="439.2" clip-path="url(#terminal-2350143481-line-36)">&#160;&#160;/ws&#160;&lt;path&gt;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;change&#160;workspace</text><text class="terminal-2350143481-r2" x="1464" y="898.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-36)">
+</text><text class="terminal-2350143481-r2" x="0" y="922.8" textLength="1244.4" clip-path="url(#terminal-2350143481-line-37)">&#160;&#160;/model&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;list&#160;models;&#160;/model&#160;&lt;name&gt;&#160;switches&#160;(a&#160;new&#160;model&#160;asks&#160;for&#160;URL&#160;and&#160;token);&#160;&#160;/model&#160;</text><text class="terminal-2350143481-r2" x="1464" y="922.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-37)">
+</text><text class="terminal-2350143481-r2" x="0" y="947.2" textLength="292.8" clip-path="url(#terminal-2350143481-line-38)">add|token|default|remove</text><text class="terminal-2350143481-r2" x="1464" y="947.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-38)">
+</text><text class="terminal-2350143481-r2" x="0" y="971.6" textLength="1329.8" clip-path="url(#terminal-2350143481-line-39)">&#160;&#160;/settings&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;show&#160;settings;&#160;/settings&#160;set&#160;&lt;key&gt;&#160;&lt;value&gt;&#160;[--workspace]&#160;&#160;&#160;(files:&#160;~/.alf/settings.json,&#160;</text><text class="terminal-2350143481-r2" x="1464" y="971.6" textLength="12.2" clip-path="url(#terminal-2350143481-line-39)">
+</text><text class="terminal-2350143481-r2" x="0" y="996" textLength="378.2" clip-path="url(#terminal-2350143481-line-40)">&lt;workspace&gt;/.alf/settings.json)</text><text class="terminal-2350143481-r2" x="1464" y="996" textLength="12.2" clip-path="url(#terminal-2350143481-line-40)">
+</text><text class="terminal-2350143481-r2" x="0" y="1020.4" textLength="793" clip-path="url(#terminal-2350143481-line-41)">&#160;&#160;/yes&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;toggle&#160;auto-approve&#160;(shell&#160;commands,&#160;deletes)</text><text class="terminal-2350143481-r2" x="1464" y="1020.4" textLength="12.2" clip-path="url(#terminal-2350143481-line-41)">
+</text><text class="terminal-2350143481-r2" x="0" y="1044.8" textLength="488" clip-path="url(#terminal-2350143481-line-42)">…&#160;(17&#160;more&#160;lines;&#160;type&#160;/help&#160;to&#160;see&#160;all)</text><text class="terminal-2350143481-r2" x="1464" y="1044.8" textLength="12.2" clip-path="url(#terminal-2350143481-line-42)">
+</text><text class="terminal-2350143481-r2" x="1464" y="1069.2" textLength="12.2" clip-path="url(#terminal-2350143481-line-43)">
+</text>
+    </g>
+    </g>
+</svg>

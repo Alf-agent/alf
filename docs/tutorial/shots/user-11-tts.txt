@@ -1,0 +1,32 @@
+❯ /tts
+  (no Persian voice installed — /tts install fa — so this reply is not read aloud well)
+English : say · system voice
+Persian : no Persian voice (/tts install fa)
+reply language: auto (say 'speak Persian' / 'فارسی صحبت کن' / 'answer in English')  ·  spoken replies up to ~420 chars
+  natural English voice: /tts install en   (local Kokoro model, ~350 MB, offline)
+  or a Premium macOS voice: System Settings → Accessibility → Spoken Content → System voice → Manage Voices… (Ava, Zoe, 
+Evan)
+  /tts install [en|fa] · /tts voices · /tts voice <name> · /tts test [text]
+
+❯ /tts voices
+English (Kokoro):  — not installed, /tts install en
+  af_heart     US female, warm (default)
+  af_bella     US female, lively
+  af_nicole    US female, soft/whispery
+  af_sarah     US female, calm
+  af_sky       US female, bright
+  am_michael   US male, friendly
+  am_adam      US male, deep
+  am_puck      US male, playful
+  am_fenrir    US male, strong
+  bf_emma      UK female, clear
+  bf_isabella  UK female, warm
+  bm_george    UK male, classic
+  bm_fable     UK male, storyteller
+Persian (Piper, Iranian voices) — choose with /tts voice-fa <name>:
+  ● ganji_adabi   male, clear Tehrani (default)   (downloads ~63 MB when chosen)
+    ganji         male, Tehrani   (downloads ~63 MB when chosen)
+    reza_ibrahim  male, slow and formal (recitation style)   (downloads ~63 MB when chosen)
+    amir          male, formal (older default)   (downloads ~63 MB when chosen)
+macOS voices: Aman, Daniel, Flo (English (UK)), Flo (English (US)), Karen, Moira, Rishi, Tara, Tessa
+

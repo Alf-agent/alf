@@ -1,0 +1,93 @@
+[
+  {
+    "id": "admin-settings",
+    "title": "Settings",
+    "caption": "Show the merged settings and change one value. Global settings live in ~/.alf/settings.json; a project file can override them. Tokens are masked.",
+    "try": "/settings set max_steps 40",
+    "shot": "shots/admin-settings.svg"
+  },
+  {
+    "id": "admin-model",
+    "title": "Add a model",
+    "caption": "Register a model with a token reference (vault:NAME or env:NAME) instead of a plain key. Alf checks the key by listing the provider's models, lets you pick one, and keeps the orchestrator on your default model. This screen is an example; the provider is not called here.",
+    "try": "/model add gemini --token vault:gemini-key",
+    "shot": "shots/admin-model.svg"
+  },
+  {
+    "id": "admin-rules",
+    "title": "Rules and wake words",
+    "caption": "Run /rules init once to create ~/.alf/rules.json, then /rules show to see the merged rules: wake words, voice settings and constraints. Your screen shows the start of the file.",
+    "try": "/rules show",
+    "shot": "shots/admin-rules.svg"
+  },
+  {
+    "id": "admin-rules-sample",
+    "title": "Constraints in the rules file",
+    "caption": "/rules sample rewrites the sample format. Look at constraints: require_permission_for lists the tools that always ask you first, and blocked_paths and blocked_commands are refused outright.",
+    "try": "/rules sample",
+    "shot": "shots/admin-rules-sample.svg"
+  },
+  {
+    "id": "admin-vault",
+    "title": "Store a secret in the vault",
+    "caption": "/vault set asks for a value with hidden input and stores it. The list shows names only, never values; configs refer to it as vault:demo-token. The sandbox keeps the vault in a file; on a Mac with keyring it uses the Keychain.",
+    "try": "/vault set gemini-key",
+    "shot": "shots/admin-vault.svg"
+  },
+  {
+    "id": "admin-connect",
+    "title": "Add a connection with a policy",
+    "caption": "/connect add creates a connection with a host, paths, a policy and the agents allowed to use it. Start with read-only, then /connect policy ... ask to allow writes after you approve each call. The screen was produced with a demo API.",
+    "try": "/connect add demo-api --preset rest --url https://api.example.com --path /v1/ --policy read",
+    "shot": "shots/admin-connect.svg"
+  },
+  {
+    "id": "admin-plugins",
+    "title": "Review a plugin before trusting it",
+    "caption": "A new plugin folder is not loaded until you trust it. /plugins trust prints every file in full so you can read the code, then asks yes or no. Answer n and nothing runs.",
+    "try": "/plugins trust demo-tools",
+    "shot": "shots/admin-plugins.svg"
+  },
+  {
+    "id": "admin-mcp",
+    "title": "MCP tool servers",
+    "caption": "/mcp lists external tool servers and whether they run. Secrets for a server go in the vault and are passed as references, and MCP tools ask you before each call unless you set mcp_trust_readonly.",
+    "try": "/mcp",
+    "shot": "shots/admin-mcp.svg"
+  },
+  {
+    "id": "admin-skills",
+    "title": "Skills and workspace review",
+    "caption": "/skills lists saved skills. A skill inside a project folder is marked not reviewed and stays off. /skill on shows its full text and asks you to trust exactly that version; answer n and it stays off.",
+    "try": "/skill on release-notes",
+    "shot": "shots/admin-skills.svg"
+  },
+  {
+    "id": "admin-service",
+    "title": "Background service status",
+    "caption": "/service status shows whether the always-on wake-word service runs. Install and start are not shown running here: /service install only writes a launchd agent so it starts at login, and /service uninstall removes it.",
+    "try": "/service status",
+    "shot": "shots/admin-service.svg"
+  },
+  {
+    "id": "admin-tools-doctor",
+    "title": "Tools per agent and health check",
+    "caption": "/tools lists which tools each agent may use. /doctor checks Ollama, Python packages, audio and the model endpoint. The doctor screen is an example, because it calls your model server.",
+    "try": "/doctor",
+    "shot": "shots/admin-tools-doctor.svg"
+  },
+  {
+    "id": "admin-permission",
+    "title": "Permission prompts",
+    "caption": "Before a risky action such as writing a file, Alf shows the exact action in a box and waits. Answer y to allow it, or press Enter or n to decline; a declined action is not retried.",
+    "try": "save my notes into notes/todo.md",
+    "shot": "shots/admin-permission.svg"
+  },
+  {
+    "id": "admin-workspace-safety",
+    "title": "Project settings cannot redirect models",
+    "caption": "A project's .alf/settings.json cannot point models at a remote server or use stored secrets. Alf drops those entries and prints a warning. Put remote models and tokens in ~/.alf/settings.json.",
+    "try": "/model add cloud --url https://models.example.com/v1 --workspace",
+    "shot": "shots/admin-workspace-safety.svg"
+  }
+]

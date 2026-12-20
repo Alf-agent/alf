@@ -70,6 +70,7 @@ def _trace(c):
         finally: put(f"{info} END took={time.time() - t0:.1f}s {res}")
     c.chat.completions.create = wrapped
 
+STT_LOCK, STT_ACTIVE = threading.Lock(), [0]   # how many transcriptions are running right now (model calls give them priority)
 MODEL_ALIAS = {}   # model -> the variant actually called (e.g. qwen3:8b -> qwen3:8b-alf with a bigger context; see ollama_ctx)
 
 
@@ -77,6 +78,9 @@ def _aliased(c):
     create = c.chat.completions.create
     def call(*a, **kw):
         if kw.get("model") in MODEL_ALIAS: kw["model"] = MODEL_ALIAS[kw["model"]]
+        if STT_ACTIVE[0] and "localhost" in str(CFG.get("base_url", "")) + str(CFG.get("base_url", "")).replace("127.0.0.1", "localhost"):
+            t0 = time.time()                       # a local model shares the GPU with Whisper: let the transcription finish first
+            while STT_ACTIVE[0] and time.time() - t0 < 20: time.sleep(0.1)
         return create(*a, **kw)
     c.chat.completions.create = call
 
@@ -172,6 +176,7 @@ def as_list(v):
     except Exception: return [x.strip() for x in str(v).split(",") if x.strip()]
 
 
+ASK_HOOKS = []       # callables(question) -> answer str, or None to fall through (the voice service asks out loud)
 CONFIRM_HOOKS = []   # callables(msg) -> True / False, or None to fall through (e.g. the voice service asks out loud)
 
 

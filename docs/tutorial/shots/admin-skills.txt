@@ -1,0 +1,18 @@
+❯ /skills
+- project-setup: set up a new project folder  [user]
+
+❯ /skills
+- release-notes (workspace, not reviewed: /skill on release-notes): write release notes from git log  [user]
+- project-setup: set up a new project folder  [user]
+❯ /skill on release-notes
+~/demo-workspace/.agent/skills/release-notes/SKILL.md
+---
+name: release-notes
+description: write release notes from git log
+triggers: release, changelog
+---
+1. Run git log since the last tag.
+2. Group the commits by area.
+
+trust and enable workspace skill release-notes (exactly this content)?n
+
