@@ -70,6 +70,17 @@ def _trace(c):
         finally: put(f"{info} END took={time.time() - t0:.1f}s {res}")
     c.chat.completions.create = wrapped
 
+MODEL_ALIAS = {}   # model -> the variant actually called (e.g. qwen3:8b -> qwen3:8b-alf with a bigger context; see ollama_ctx)
+
+
+def _aliased(c):
+    create = c.chat.completions.create
+    def call(*a, **kw):
+        if kw.get("model") in MODEL_ALIAS: kw["model"] = MODEL_ALIAS[kw["model"]]
+        return create(*a, **kw)
+    c.chat.completions.create = call
+
+
 class _Client:
     """Proxy so every module keeps using `client` while /model can swap the real connection."""
     def __init__(self, base_url, api_key): self.configure(base_url, api_key)
@@ -77,6 +88,7 @@ class _Client:
     def configure(self, base_url, api_key):
         self._c = OpenAI(base_url=base_url, api_key=api_key or "local"); self.base_url, self.api_key = base_url, api_key
         _trace(self._c)
+        _aliased(self._c)
 
     def __getattr__(self, name): return getattr(self.__dict__["_c"], name)
 
@@ -123,7 +135,14 @@ def as_list(v):
     except Exception: return [x.strip() for x in str(v).split(",") if x.strip()]
 
 
+CONFIRM_HOOKS = []   # callables(msg) -> True / False, or None to fall through (e.g. the voice service asks out loud)
+
+
 def confirm(msg):
+    if not CFG["yes"]:
+        for hook in list(CONFIRM_HOOKS):
+            answer = hook(msg)
+            if answer is not None: return bool(answer)
     # These imports stay lazy to avoid core <-> cognition initialization cycles.
     from .cognition import Panel, Text, UI, _RICH, _emit, ui_input  # pylint: disable=import-outside-toplevel
     if CFG["yes"]: _emit(("  ✓ auto-approved: ", "grey50"), (str(msg), "grey62")); return True
@@ -143,3 +162,33 @@ def set_root(path):
         reload_settings()
     except ImportError: pass
     return ROOT
+
+
+class ThreadLocalDict(__import__("collections.abc").abc.MutableMapping):
+    """A dict whose contents belong to the current thread: each concurrent task gets its own working state."""
+    def __init__(self): self._tl = threading.local()
+    def _d(self):
+        d = getattr(self._tl, "d", None)
+        if d is None: d = self._tl.d = {}
+        return d
+    def __getitem__(self, k): return self._d()[k]
+    def __setitem__(self, k, v): self._d()[k] = v
+    def __delitem__(self, k): del self._d()[k]
+    def __iter__(self): return iter(self._d())
+    def __len__(self): return len(self._d())
+    def __repr__(self): return repr(self._d())
+
+
+class ThreadLocalSet(__import__("collections.abc").abc.MutableSet):
+    """A set whose contents belong to the current thread."""
+    def __init__(self): self._tl = threading.local()
+    def _s(self):
+        s = getattr(self._tl, "s", None)
+        if s is None: s = self._tl.s = set()
+        return s
+    def __contains__(self, x): return x in self._s()
+    def __iter__(self): return iter(self._s())
+    def __len__(self): return len(self._s())
+    def add(self, value): self._s().add(value)
+    def discard(self, value): self._s().discard(value)
+    def clear(self): self._s().clear()

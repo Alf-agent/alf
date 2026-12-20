@@ -1,5 +1,6 @@
 """Optional dependencies: detection and guarded installation."""
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,10 @@ DEPS = {   # key -> (kind, package name). Only these can ever be installed by th
     "reportlab": ("pip", "reportlab"), "openpyxl": ("pip", "openpyxl"), "pptx": ("pip", "python-pptx"),
     "matplotlib": ("pip", "matplotlib"), "PIL": ("pip", "pillow"), "markdown": ("pip", "markdown"),
     "mlx_whisper": ("pip", "mlx-whisper"), "faster_whisper": ("pip", "faster-whisper"),
+    # Newer optional packages are pinned to a reviewed version (repo, license, source, how they load data).
+    "webrtcvad": ("pip", "webrtcvad-wheels==2.0.14.post1"),   # optional: better end-of-speech detection; MIT, Google WebRTC VAD (C)
+    "kokoro_onnx": ("pip", "kokoro-onnx==0.6.1"),            # optional: natural English voice (/tts install en); MIT, no network/pickle
+    "piper": ("pip", "piper-tts==1.8.0"),                    # optional: Persian voice (/tts install fa); GPL-3.0, Open Home Foundation, PyPI provenance
     "ffmpeg": ("sys", "ffmpeg"), "git": ("sys", "git"),
 }
 
@@ -22,7 +27,10 @@ class MissingDependency(Exception):
 
 
 def have(key):
-    return bool(shutil.which(key)) if DEPS[key][0] == "sys" else importlib.util.find_spec(key) is not None
+    if DEPS[key][0] == "sys": return bool(shutil.which(key))
+    if key == "webrtcvad":                       # usable if its compiled detector loads (its wrapper may be broken)
+        return importlib.util.find_spec("_webrtcvad") is not None or importlib.util.find_spec("webrtcvad") is not None
+    return importlib.util.find_spec(key) is not None
 
 
 def need(key):
@@ -31,7 +39,7 @@ def need(key):
 
 def install_argv(key):
     kind, pkg = DEPS[key]
-    if kind == "pip": return [sys.executable, "-m", "pip", "install", pkg]
+    if kind == "pip": return [sys.executable, "-m", "pip", "install", "--only-binary=:all:", pkg]   # wheels only: no setup.py runs at install
     if sys.platform == "darwin": return ["brew", "install", pkg]
     return None
 
@@ -41,10 +49,14 @@ def install_hint(key):
     return " ".join(argv) if argv else f"sudo apt install {DEPS[key][1]}   (or your distro's package manager)"
 
 
+def _bare(pkg):
+    return re.split(r"[=<>!~\[ ]", pkg.strip().lower(), maxsplit=1)[0]
+
+
 def resolve_key(name):
-    n = name.strip().lower().replace("pip install ", "")
+    n = _bare(name.strip().lower().replace("pip install ", ""))
     for k, (_, pkg) in DEPS.items():
-        if n in (k.lower(), pkg.lower()): return k
+        if n in (k.lower(), _bare(pkg)): return k
     return None
 
 

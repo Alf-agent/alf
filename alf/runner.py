@@ -1,7 +1,8 @@
 """The tool-calling loop, delegation and finish."""
+import inspect
 import json
 import re
-from . import rules
+from . import core, rules
 from .agents import AGENTS
 from .cognition import _thinking, ui_result, ui_sub_done, ui_sub_start, ui_tool, ui_warn
 from .core import CFG, REG, as_list, client, safe, schema, tool
@@ -10,7 +11,7 @@ from .memory import WM, _agent_context, _show_thought, _wm_note
 
 _WHOLE_PAGE = re.compile(r"landing page|website|web ?page|single-?page|dashboard|portfolio|\bhero\b|navigation bar|features grid|self-contained|html\W{0,3}css|interactive", re.I)
 _MIN_CHARS = {".html": 4000, ".htm": 4000, ".css": 1200, ".js": 1200}   # only enforced when the task asks for a whole page or site
-EXPECT_BIG = set()
+EXPECT_BIG = core.ThreadLocalSet()   # per task thread
 
 def _stub(p):
     """Size of a deliverable that a whole-page task asked for but that is still a stub, else 0."""
@@ -35,9 +36,9 @@ def last_errors(msgs, n=3):
     return " | ".join(errs[-n:]) or "none recorded"
 
 
-@tool("Give a task to a sub-agent: coder, tester, reviewer, researcher, writer, designer or downloader. "
+@tool("Give a task to a sub-agent: coder, tester, reviewer, researcher, writer, designer, downloader or architect. "
       "ALWAYS list expected_files: they are verified when the sub-agent finishes, and the sub-agent is re-run once if any is missing.",
-      agent=("string", "coder | tester | reviewer | researcher | writer | designer | downloader"),
+      agent=("string", "coder | tester | reviewer | researcher | writer | designer | downloader | architect"),
       task=("string", "Complete task with context and exact file paths"),
       expected_files=("array", "Files that must exist and be non-empty when the task is done", False))
 def delegate(agent, task, expected_files=None):
@@ -107,7 +108,14 @@ def _execute_tool(agent, call, messages, failed, indent):
             if not allowed:
                 result = f"ERROR: permission denied: {reason}"
             else:
-                result = REG[name]["fn"](**args)
+                fn = REG[name]["fn"]
+                params = inspect.signature(fn).parameters
+                if not any(x.kind == x.VAR_KEYWORD for x in params.values()):
+                    extra = sorted(set(args) - set(params))
+                    if extra:                        # small models invent arguments (browser_compose_email(url=...)): drop them
+                        args = {k: v for k, v in args.items() if k in params}
+                        ui_warn(f"{name}: ignored unknown argument(s) {', '.join(extra)}")
+                result = fn(**args)
     except MissingDependency as error:
         PENDING.add(error.key); announce_missing(error.key)
         result = (f"MISSING_DEPENDENCY: '{error.key}' is not installed. Not retryable. Stop using this tool. "

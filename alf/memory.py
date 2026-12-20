@@ -8,13 +8,14 @@ import time
 import uuid
 from pathlib import Path
 from .cognition import ui_thought
+from . import core
 from .core import CFG, ROOT, tool
 
 MEM_DIR = Path(os.getenv("AGENT_MEMORY_DIR", str(Path.home() / ".agent_memory"))).expanduser()
 
 CFG.setdefault("cognition", True); CFG.setdefault("ctx_chars", 24000); CFG.setdefault("auto_skill", True)
 
-WM = {}   # working memory: the state of the request that is being processed right now
+WM = core.ThreadLocalDict()   # working memory of the request being processed — per thread, so parallel tasks never share it
 
 
 _STOP = set("the a an and or to of in on for with is are was be it this that you your my me we please not can could should would into from "
@@ -108,14 +109,37 @@ def _skill_preview(slug, description, triggers, instructions):
     for ln in str(instructions).strip().splitlines()[:12]: print("      | " + ln[:140])
 
 
-@tool("Save a stable fact or preference to long-term semantic memory (about the user, their projects, tools or conventions). Never store secrets.",
+# Memory is only touched when the user means it: a model must not save its own guesses about a task ("User needs to check
+# their account settings...") and then read them back into unrelated later tasks.
+_REMEMBER_ASKED = re.compile(r"\b(remember|memori[sz]e|don'?t forget|note (that|down)|keep in mind|save (this|that)|my (name|email|birthday|address|"
+                             r"phone|job|wife|husband|son|daughter|favou?rite)\b|i (prefer|like|love|hate|always|never|use|work)\b|call me)"
+                             r"|یادت (باشه|بمونه)|به خاطر بسپار|فراموش نکن|یادداشت کن|اسم من|ایمیل من .* است|من .*(دوست دارم|ترجیح می)", re.I)
+_RECALL_ASKED = re.compile(r"\b(remember|recall|last time|earlier|before|previous(ly)?|again|as usual|like (last|before)|we (talked|discussed|did)|"
+                           r"you (said|told|did)|my (usual|preference|name|email)|what do you know about me)\b"
+                           r"|یادته|یادت هست|قبلا|دفعه (قبل|پیش)|مثل همیشه|گفته بودی|گفته بودم", re.I)
+
+
+def _user_request():
+    sess = _task_session()
+    return str(getattr(sess, "request", "") or "") if sess is not None else ""
+
+
+@tool("Save a fact the USER explicitly asked you to remember (or stated about themselves: name, preferences). Never save your own "
+      "conclusions about a task, guesses, or secrets.",
       fact=("string", "One short, self-contained sentence"), tags=("string", "comma separated tags, e.g. user,project:blog", "opt"))
-def remember(fact, tags=""): return _sem_add(fact, tags, "agent")
+def remember(fact, tags=""):
+    req = _user_request()
+    if req and not _REMEMBER_ASKED.search(req):
+        return "not saved: only save what the user asked you to remember or stated about themselves. Just answer the request."
+    return _sem_add(fact, tags, "agent")
 
 
 @tool("Search long-term memory: semantic facts, past requests (episodic) and saved skills. Use it when the request refers to earlier work, preferences or conventions.",
       query=("string", "What to look for"), kind=("string", "all | semantic | episodic | skills", "opt"))
 def recall(query, kind="all"):
+    req = _user_request()
+    if req and kind in ("all", "semantic", "episodic") and not _RECALL_ASKED.search(req):
+        return "not searched: this request does not refer to earlier conversations. Answer it on its own, as a new request."
     out = []
     if kind in ("all", "semantic"):
         out += [f"[fact {x['id']}] {x['text']}" for x in _rank(_mem_read("semantic"), query, lambda x: x["text"] + " " + x.get("tags", ""), 6)]
@@ -144,7 +168,12 @@ def list_skills():
 @tool("Load the full instructions of one saved skill by name, then follow them.", name=("string", "Skill name from list_skills"))
 def use_skill(name):
     v = _skills().get(_slug(name))
-    return f"SKILL {v['name']}: {v['description']}\n{v['body']}" if v else f"ERROR: no skill named {name}. Use list_skills."
+    if not v: return f"ERROR: no skill named {name}. Use list_skills."
+    sess = _task_session()
+    if sess is not None:               # an explicitly loaded skill joins THIS task's skill set (and only this task's)
+        if sess.skills is None: sess.skills = select_skills(sess.request)
+        if v["name"] not in sess.skills: sess.skills.append(v["name"])
+    return f"SKILL {v['name']}: {v['description']}\n{v['body']}"
 
 
 @tool("Create or update a reusable skill for yourself: a named playbook of instructions that will be loaded automatically for similar requests. "
@@ -160,24 +189,69 @@ def create_skill(name, description, instructions, triggers="", overwrite="false"
     return _skill_save(slug, description, instructions, triggers, "agent")
 
 
+# ---- skill selection: a task gets only the skills that clearly match it, chosen ONCE and locked in its session
+CFG.setdefault("skills_per_task", 2); CFG.setdefault("inject_episodes", False)
+
+def _padded(t): return " " + " ".join(re.findall(r"\w+", str(t).lower())) + " "   # whole-word / whole-phrase matching
+
+def _skill_score(v, text):
+    """How clearly a skill matches a text: a trigger word/phrase counts 3, its name 2, a description word 1 (needs >= 2 description words)."""
+    low, tw = _padded(text), _words(text)
+    trig = [t.strip() for t in v.get("triggers", "").split(",") if t.strip()]
+    score = 3 * sum(1 for t in trig if _padded(t).strip() and _padded(t) in low)
+    name = " ".join(re.findall(r"[a-z0-9]+", v["name"].lower()))
+    if name and f" {name} " in low: score += 2
+    desc = len(tw & _words(v.get("description", "")))
+    return score + (desc if desc >= 2 else 0)
+
+def select_skills(request, limit=None):
+    """Names of the enabled skills that clearly match the request, best first; weak partial matches are dropped."""
+    limit = CFG.get("skills_per_task", 2) if limit is None else limit
+    scored = sorted(((_skill_score(v, request), v["name"]) for v in _skills().values() if v["enabled"]), reverse=True)
+    scored = [(s, n) for s, n in scored if s >= 2]
+    if not scored: return []
+    best = scored[0][0]
+    return [n for s, n in scored if s * 2 >= best][:max(int(limit or 0), 0)]
+
+def _task_session():
+    try:
+        from .tasks import current  # pylint: disable=import-outside-toplevel   (tasks imports nothing from memory)
+        return current()
+    except Exception: return None
+
+def task_skills(request):
+    """The skills of the running task: chosen once from the task request, then reused for every plan and sub-agent of that task."""
+    sess = _task_session()
+    if sess is None: return select_skills(request)
+    if sess.skills is None: sess.skills = select_skills(sess.request or request)
+    return list(sess.skills)
+
+
 # ---- context builder (what gets injected into the model for this request)
-def _build_context(request, who="orchestrator"):
-    parts, sk = [], [v for v in _skills().values() if v["enabled"]]
-    hit = _rank(sk, request, lambda v: f"{v['name']} {v['description']} {v['triggers']}", 3)
-    if hit: parts.append("## Skills to follow (your own saved procedures)\n" + "\n".join(f"### {v['name']}: {v['description']}\n{v['body'][:1800]}" for v in hit))
-    rest = [v["name"] for v in sk if v not in hit]
-    if rest and who == "orchestrator": parts.append("Other skills (load with use_skill): " + ", ".join(rest[:20]))
-    sem = _mem_read("semantic")
-    facts = _rank(sem, request, lambda x: x["text"] + " " + x.get("tags", ""), 5)
+_LANG_PREF = re.compile(r"\b(prefers?|wants?|likes?|respon\w*|answers?|repl\w*|speak\w*)\b.{0,40}\b(persian|farsi|english|arabic|language)\b|"
+                        r"\b(persian|farsi|english)\b.{0,30}\b(respon\w*|answers?|repl\w*)\b|زبان|فارسی جواب", re.I)
+
+
+def _build_context(request, who="orchestrator", subtask=None):
+    parts, sk = [], _skills()
+    names = task_skills(request)
+    if subtask is not None:            # a sub-agent sees only the task's skills that concern its own sub-task
+        names = [n for n in names if n in sk and (_skill_score(sk[n], subtask) > 0 or len(_words(subtask) & _words(sk[n]["body"][:1500])) >= 3)]
+    hit = [sk[n] for n in names if n in sk and sk[n]["enabled"]]
+    if hit: parts.append("## Skills for THIS task only (your own saved procedures; ignore any other skill)\n" + "\n".join(f"### {v['name']}: {v['description']}\n{v['body'][:1800]}" for v in hit))
+    sem = [x for x in _mem_read("semantic") if not _LANG_PREF.search(x.get("text", ""))]   # reply language follows the request / reply_lang, not old notes
+    facts = _rank(sem, request, lambda x: x["text"] + " " + x.get("tags", ""), 5, minscore=2)
     prof = [x for x in sem if "user" in x.get("tags", "").lower() and "auto" not in x.get("tags", "").lower() and x not in facts][-3:]   # task details saved automatically are only shown when they match the request
-    if facts or prof: parts.append("## Known facts (semantic memory)\n" + "\n".join("- " + x["text"] for x in prof + facts))
-    eps = _rank(_mem_read("episodic"), request, lambda x: x.get("request", "") + " " + x.get("lesson", ""), 2, minscore=2)
-    if eps: parts.append("## Similar past requests (episodic memory)\n" + "\n".join(f"- {x['ts']}: '{x['request'][:120]}' -> {x.get('verdict', '?')}. {x.get('lesson', '')}" for x in eps))
+    if facts or prof: parts.append("## Known facts about the user (semantic memory)\n" + "\n".join("- " + x["text"] for x in prof + facts))
+    if CFG.get("inject_episodes", False):     # off by default: past requests leak into new, unrelated tasks. Use recall for earlier work.
+        eps = _rank(_mem_read("episodic"), request, lambda x: x.get("request", "") + " " + x.get("lesson", ""), 2, minscore=3)
+        if eps: parts.append("## Lessons from similar past requests (NOT part of this task)\n" + "\n".join(f"- {x.get('lesson', '')}" for x in eps if x.get("lesson")))
     return "\n\n".join(parts)
 
 def _agent_context(task, name):
     if not CFG.get("cognition", True): return ""
-    try: ctx = _build_context(task, name)
+    sess = _task_session()
+    try: ctx = _build_context(sess.request if sess else task, name, subtask=task)
     except Exception: return ""
     return ("\n\n[MEMORY CONTEXT - use it when relevant]\n" + ctx) if ctx else ""
 

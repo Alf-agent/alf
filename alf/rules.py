@@ -17,9 +17,13 @@ SAMPLE_RULES = {
         "require_wake_word": True,
         "avoid_mic_collision": True,
         "chunk_seconds": 3,
-        "followup_seconds": 8,
+        "followup_seconds": 10,
+        "conversation_seconds": 0,    # 0 = act only when called by name; e.g. 20 = keep talking without the name for 20 s after an answer
         "open_camera_on_camera_command": True,
         "speak_replies": True,
+        "acknowledge": True,          # say a short "Got it." when a request is caught (then only the answer)
+        "languages": ["en", "fa"],    # what you speak to Alf: stops Whisper from guessing other languages on short clips
+        "show_heard": True,           # print what was heard when it is ignored (no wake word / background sound)
     },
     "constraints": {
         "require_permission_for": [
@@ -142,9 +146,13 @@ _TOOL_CATEGORY = {
     "github_release_download": "download",
     "extract_archive": "download",
     "install_package": "install",
+    "open_app": "system", "quit_app": "system", "set_volume": "system", "media_control": "system",
+    "system_action": "system", "open_system_settings": "system",
 }
 
-_SELF_CONFIRMED = {"run_command", "delete_path", "email_send", "install_package"}
+# These tools ask the user themselves (in the voice service: out loud), so the rules layer does not ask a second time.
+_SELF_CONFIRMED = {"run_command", "delete_path", "email_send", "install_package",
+                   "open_app", "quit_app", "set_volume", "media_control", "system_action", "open_system_settings"}
 _SERVICE_DEFAULT_CONFIRM = {
     "shell", "write_file", "delete_path", "move_path", "camera",
     "external_read", "external_write", "email_send", "download", "install",

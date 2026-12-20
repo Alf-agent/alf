@@ -26,7 +26,9 @@ def _jparse(t):
     return None
 
 def _think(request, ctx):
-    o = _jparse(_llm("You plan work for a team of AI agents. Reply with ONLY one JSON object and no other text.",
+    o = _jparse(_llm("You plan work for a team of AI agents. Plan ONLY this request: ignore earlier tasks, and use only the skills listed with it "
+                     "(never combine other skills). Reply with ONLY one JSON object and no other text."
+                     " Write goal, steps and risks in the same language as the request.",
                      f"Request: {request}\n\n{ctx[:2500]}\n\nJSON keys: goal (one sentence), steps (list of at most 5 short imperative steps), risks (one short sentence or empty)."))
     if not o: return None
     st = o.get("steps") if isinstance(o.get("steps"), list) else []
@@ -65,9 +67,15 @@ def _propose_skill(sk):
 _USER_FACT = re.compile(r"\b(user|i|my|we|our|prefers?|always|never|usually|likes?|dislikes?|wants?|uses?|deploys?|works?)\b", re.I)
 _TASK_WORDS = re.compile(r"\b(script|task|request|this|file|files|code|function|requires?)\b", re.I)
 
-def _is_user_fact(f):
+_EVENT = re.compile(r"^\s*(the )?user (asked|opened|wants|wanted|needs|needed|requested|said|tried|is asking|was|has asked)\b", re.I)
+
+
+def _is_user_fact(f, request=""):
+    """A lasting fact the user stated about themselves, not a log of what happened in this task."""
+    from .memory import _REMEMBER_ASKED  # pylint: disable=import-outside-toplevel
     f = str(f)
-    if len(f.split()) < 4 or f.startswith(("/", "~", "http")): return False
+    if len(f.split()) < 4 or f.startswith(("/", "~", "http")) or _EVENT.search(f): return False
+    if request and not _REMEMBER_ASKED.search(request): return False
     return bool(_USER_FACT.search(f)) and not _TASK_WORDS.search(f)
 
 def _learn(request, plan, out, r):
@@ -75,7 +83,7 @@ def _learn(request, plan, out, r):
                           "outcome": out[:400], "verdict": r["verdict"], "lesson": r["lesson"], "tools": sorted(set(WM.get("tools", [])))[:30],
                           "files": sorted(set(WM.get("files", [])))[:20], "errors": WM.get("errors", [])[-3:], "secs": round(time.time() - WM.get("t0", time.time()), 1)}, 500)
     for f in r["user_facts"]:
-        if r["verdict"] == "ok" and _is_user_fact(f): print("💾 " + _sem_add(f, "user,auto", "auto"))
+        if r["verdict"] == "ok" and _is_user_fact(f, request): print("💾 " + _sem_add(f, "user,auto", "auto"))
     if r["skill"] and CFG.get("auto_skill", True) and r["verdict"] == "ok" and len(set(WM.get("tools", []))) >= 3: _propose_skill(r["skill"])
 
 

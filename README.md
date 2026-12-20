@@ -8,6 +8,7 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [How to talk to Alf](#how-to-talk-to-alf)
 - [Voice and camera](#voice-and-camera)
 - [Working while a task runs](#working-while-a-task-runs)
 - [Writing multi-line prompts](#writing-multi-line-prompts)
@@ -81,17 +82,51 @@ Typical requests:
 - "use gemini to refactor src/utils.py"
 - "check my n8n workflows and tell me which are inactive" (after `/connect add`, see [Connecting external services](#connecting-external-services))
 
+## How to talk to Alf
+
+Talk to Alf the way you'd talk to a person: say what you want in one sentence, in **English or Persian**. You don't need special commands.
+
+**Typing (CLI).** Type your request and press Enter, e.g. `open chrome and start sending mail to bob@example.com about lunch`, `what does service.py do?`, `ساعت چنده؟`. Every message is its own task. To continue an earlier one, say so ("follow up on the last task") or pick it with `/tasks`.
+
+**Speaking: always-on service (`alf --service`).** Alf waits silently and acts only when you call it by name:
+
+| You say | Alf does |
+|---|---|
+| "**Alf**, open Chrome" / "**Alfi**, what time is it in the US?" | runs it right away. Say the name and the request in one breath; a short pause after the name is fine |
+| "**Alfi**" … (it answers "Yes?") … "check my email" | waits up to `followup_seconds` (10 s) for your request |
+| "**الف**، کروم رو باز کن" / "**آلفی**، ساعت چنده؟" | the same, in Persian. The answer comes back in Persian, read with the Persian voice. If Whisper is unsure whether you spoke English or Persian, it tries both and keeps the more confident transcription |
+| "Alf, speak Persian" / "الف، انگلیسی صحبت کن" / "Alf, reply in my language" | switches the answer language for all later requests (or back to automatic) |
+| "Alf, open the camera and look at my desk" | opens the camera on demand and tells you it's on |
+| "Alf, open Spotify" · "Alf, volume up" / "الف، صدا رو کم کن" · "Alf, pause the music" · "Alf, lock the screen" · "Alf, dark mode on" · "Alf, take a screenshot" | controls the computer (see below) |
+| "Alf, stop service" | says goodbye and stops |
+
+Also accepted: *Alfie, Alphy, Alfy, آلف, الفی*, and "hey Alf, …". The name can also come at the end: "check my email, Alfi".
+
+What to expect:
+- **Silence in standby.** After its startup introduction, Alf only speaks when called: "Yes?" for a bare call, a short "Got it." (or "باشه، فهمیدم.") when it has caught your request, then the answer. Turn the "Got it." off with `voice_service.acknowledge: false`. Anything said without its name is ignored. The terminal shows `· ignored no wake word: "…"`, and every utterance is logged to `~/.alf/voice.log`.
+- **Talk normally, then pause.** Alf decides you've finished after about 0.6–0.9 s of silence (`voice_silence_sec`). Long requests are fine, up to `voice_max_seconds`.
+- **Keep it near the mic, with music or TV down.** Background sound is filtered, but a clear voice works best (`/install webrtcvad` helps in noisy rooms).
+- **Short spoken answers.** Long replies are read as a short summary; the full text is on screen.
+
+**Several requests at once.** You don't have to wait. Say "Alf, …" again while it's still working, and it answers "Got it, I'll work on that too." and starts the new request in parallel. Answers are spoken one at a time, and Alf doesn't listen while it's talking, so it never hears itself. In the CLI, a prompt sent while a task runs also starts right away; up to `parallel_tasks` (default 3) run together, and more wait in the queue (`/queue`, `/cancel <n>`).
+
+**Controlling the computer, with your permission.** Alf can open and quit apps, change the volume, control Music or Spotify, lock the screen, sleep the display, switch dark mode, turn Wi-Fi on or off, take a screenshot, empty the Trash, open System Settings, and read the battery or volume level. It **asks before acting**: out loud in the voice service ("I need your permission: Quit Spotify? Say yes or no." — no clear yes means no), or at the prompt in the CLI. Harmless things you asked for in so many words ("open Spotify", "volume up", "take a screenshot") run without a question; anything that can lose work or change your system (quit an app, lock, Wi-Fi off, empty the Trash) always asks. Set `/settings set system_confirm always` to be asked every time. If macOS blocks an action, Alf tells you where to allow it (System Settings → Privacy & Security → Automation, Accessibility or Screen Recording).
+
+**Memory doesn't leak between requests.** Alf saves a fact only when you ask ("remember that…", "یادت باشه…") or tell it something about yourself, and looks up memory only when your request refers to the past ("like last time", "قبلا"). Background sound that Whisper turns into fake text (subtitle credits like "Sous-titrage ST' 501" or "Çeviri ve Altyazı") is thrown away before it can become a request.
+
+**Speaking: one conversation (`/voice`).** No wake word needed. Just talk, and Alf stops listening when you pause (or press Enter). Say "stop" or press Ctrl+C to leave.
+
 ## Voice and camera
 
 Alf can hear your voice, read your camera, consider vocal tone and facial expression cues, and speak answers aloud:
 
 | Command / Flag | What it does |
 |---|---|
-| `/voice` | Start a voice conversation. Alf speaks `"Hi, I started listening."`, records until you press **Enter** (user-controlled), speaks `"Finished listening."`, processes your prompt + vocal tone cues, prints and speaks the reply, and confirms `"Your request has been responded to."`. Say `"stop"` or press **Ctrl+C** to exit. |
+| `/voice` | Start a voice conversation. Alf speaks `"Hi, I started listening."`, listens until you pause (or press **Enter**), speaks `"Finished listening."`, processes your prompt + vocal tone cues, prints and speaks the reply, and confirms `"Your request has been responded to."`. Say `"stop"` or press **Ctrl+C** to exit. |
 | `/voice --once` | Run a single voice turn and return to the text prompt. |
 | `/voice --cam` | Combine voice with a live camera snapshot (`+camera`) so Alf sees your surroundings and expression. |
-| `/voice --auto` or `/voice <sec>` | Auto-stop on trailing silence (`--auto`), or record for a fixed `<sec>` duration. |
-| `/service start [--cam]` / `alf --service` | Run Alf as an always-on wake-word service: responds only when called by **`alf`** or **`alfi`**, opens the camera when asked (`"Alf, open camera..."`), and yields the microphone automatically whenever another app (Zoom, Teams, etc.) or `/voice` is using it. |
+| `/voice --manual` or `/voice <sec>` | Only Enter ends your message (`--manual`), or record for a fixed `<sec>` duration. By default Alf stops when you pause. |
+| `/service start [--cam]` / `alf --service` | Run Alf as an always-on wake-word service: silent in standby, responds only when called by **`alf`** or **`alfi`** (or **الف** / **آلفی**), opens the camera when asked (`"Alf, open camera..."`), and yields the microphone automatically whenever another app (Zoom, Teams, etc.) or `/voice` is using it. |
 | `/service stop\|status\|install\|uninstall` | Control the background service or install/remove a macOS `launchd` LaunchAgent (`~/Library/LaunchAgents/com.alf.voice.plist`). |
 | `/camera [prompt]` (or `/see`) | Inform you that the camera is active, capture a frame (`~/.alf/last_camera.jpg`, native AVFoundation on macOS), analyze scene + apparent emotion/mood, and respond (and confirm). |
 | `/speak` | Toggle speaking replies aloud for typed prompts. |
@@ -102,6 +137,66 @@ Notes:
 - **Privacy & downloads**: Alf checks `/doctor` / STT readiness before opening the mic and asks permission before downloading an uncached Whisper model from Hugging Face or sending audio/images to any non-local server.
 - **Vision model**: If your active model (such as `qwen3:8b`) is text-only, `/camera` detects it via Ollama and guides you to pull a local vision model (such as `moondream`, `qwen3-vl:4b`, or `gemma3:4b`) or configure a cloud vision provider. Override anytime with `/settings set vision.model <model>`.
 - **Microphone & camera devices**: Virtual loopback drivers (e.g. Teams Audio, BlackHole) and macOS Screen Capture are skipped automatically; override with `/settings set mic_device <idx>` or `/settings set camera_device <idx>`.
+
+### When does Alf stop listening?
+
+In `/voice` and in the always-on service, Alf stops listening as soon as you **pause** (about 0.8 s; short commands like
+"open chrome" end a little sooner, and long dictation allows short thinking pauses). Pressing Enter also stops it.
+Background hum and single clicks are ignored, and one utterance is capped at 15 s.
+
+- `/settings set voice_silence_sec 1.0`: wait longer before deciding you are done (if you get cut off). Use `0.6` for snappier replies.
+- `/settings set voice_max_seconds 30`: allow longer dictation.
+- `/install webrtcvad`: optional, more reliable speech detection in noisy rooms (`/settings set vad energy` turns it off).
+- `/voice --manual`: the old behaviour, where only Enter ends your message.
+- The always-on service prints what it ignored (`· ignored no wake word: "..."`) and keeps a log in `~/.alf/voice.log`.
+  Set the languages you speak in `rules.json` → `voice_service.languages` (default `["en"]`, e.g. `["en", "fa"]`) so Whisper does not
+  guess another language on short clips. The wake words also work in Persian (الف / آلفی).
+
+### A natural voice, in English and Persian
+
+Out of the box Alf speaks with the macOS `say` voice, which sounds robotic. Run `/tts install` once for natural local voices (nothing leaves your Mac):
+
+| | voice | package | model |
+|---|---|---|---|
+| English | Kokoro-82M (`af_heart`; try `am_michael`, `bf_emma` — `/tts voices`) | `kokoro-onnx==0.6.1` (MIT) | ~350 MB from github.com/thewh1teagle/kokoro-onnx |
+| Persian | Piper `fa_IR-ganji_adabi` — Iranian (Tehrani) accent, CC0 dataset; also `ganji`, `reza_ibrahim`, `amir` (`/tts voice-fa <name>`) | `piper-tts==1.8.0` (GPL-3.0, Open Home Foundation) | ~63 MB per voice from huggingface.co/rhasspy/piper-voices |
+
+`/tts install en` or `/tts install fa` installs just one. Each step asks first. Packages are pinned to versions that were reviewed and installed as wheels only (no setup scripts run). Model files are checked against pinned SHA-256 hashes and rejected if they differ. Every reply is rewritten for listening before it's spoken: URLs, paths and symbols are not read out, and long answers become a short spoken summary while the full text stays on screen. It's spoken sentence by sentence, so the first words come quickly. `/tts` shows what's in use, and `/tts test` lets you hear it.
+
+**Language.** Alf answers in the language you use. Say "speak Persian", "فارسی صحبت کن" or "answer in English" to switch for good; "reply in my language" goes back to automatic. The voice follows the reply: Persian text is read with the Persian voice. Voice input is limited to `voice_languages` (default English and Persian).
+
+**Calling Alf (service).** See [How to talk to Alf](#how-to-talk-to-alf). By default Alf acts only when called by name. To keep talking without the name for a while after each answer, set `voice_service.conversation_seconds` (e.g. 20) in rules.json.
+
+## Browser control
+
+Name the browser in a prompt, or say it to the voice service ("alf, open chrome"):
+
+```text
+open chrome
+open firefox and go to github.com
+open gmail in chrome            open safari and search for python asyncio
+open chrome and start sending mail
+open chrome and start sending mail to bob@example.com about lunch
+close chrome                    (asks first)
+```
+
+Plain commands like these run instantly, with no model call. Longer requests ("open chrome and write my boss that I'm sick")
+go to the orchestrator, which writes the mail and opens a pre-filled compose window with `browser_compose_email`. You press Send yourself.
+Supported: chrome, firefox, safari, edge, brave, chromium, opera, vivaldi, arc, or `browser` for the system default.
+`/browser` lists the installed ones. Settings: `/settings set browser chrome`, `/settings set mail_web gmail|outlook|office|yahoo|proton|icloud|mailto`
+(by default the web mail is guessed from your connected email account), `/settings set browser_fast_path false` to send every request to the model.
+
+## Understanding a project's code
+
+```text
+/code                                   map of the workspace: entry points, core modules, import cycles, files and what they define (no model)
+/code how does the voice service work?  answer with the CURRENT model (your /model choice, e.g. a local Ollama model)
+/code --deep explain the architecture   summarize the key files first, then answer (summaries are cached per file)
+```
+
+You can also just ask in a prompt ("explain the architecture of this project") or use `@architect`, which can also write `docs/ARCHITECTURE.md`.
+The orchestrator, coder and reviewer have the same `code_map` / `explain_code` tools. A sub-agent with its own model uses that model.
+Each model call is kept within `code_ctx_chars` (default 12000) so it fits small local context windows. Raise it for bigger models.
 
 ## Working while a task runs
 
@@ -659,7 +754,7 @@ The image server is only checked when your request asks Alf to **create** an ima
 | `/skills`, `/skill new\|add\|show\|delete\|on\|off` | manage skills |
 | `/cog on\|off` | toggle think/act/reflect and memory |
 | `/ws <path>`, `/yes`, `/speak` | workspace, auto-approve, read replies aloud |
-| `/voice [--cam] [--once] [--auto] [sec]` | hands-free voice conversation (press Enter to stop recording; say `stop` or Ctrl+C to exit) |
+| `/voice [--cam] [--once] [--manual] [sec]` | hands-free voice conversation (stops listening when you pause, or press Enter; say `stop` or Ctrl+C to exit) |
 | `/service [status\|start\|stop\|install\|uninstall]` | always-on wake-word (`alf` / `alfi`) voice & camera service (yields mic when busy) |
 | `/rules [show\|init\|sample\|sync]` | inspect/create `~/.alf/rules.json`, print sample format, sync platforms |
 | `/camera [prompt]` (or `/see`) | capture camera frame, read scene + user emotion, and respond |

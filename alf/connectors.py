@@ -356,6 +356,9 @@ for _a in (*AGENTS.values(), ORCH):
     for _t in ("connector_list", "connector_call", "email_list", "email_read", "email_send"):
         if _t not in _a.tools: _a.tools.append(_t)
 if "setup_connection" not in ORCH.tools: ORCH.tools.append("setup_connection")
+ORCH.system += (" Never invent a connection preset. LinkedIn, Facebook and Instagram profiles have no API you can use: for 'CV/resume from my "
+                "LinkedIn' ask the user for their profile PDF (LinkedIn profile > More/Resources > Save to PDF) or for the profile text, then "
+                "build the document from it.")
 ORCH.system += (" External services (Figma, email servers, Gmail, Drive, GitHub, Slack, Notion, Linear, Jira, n8n, REST APIs...) are reached with connector_list / connector_call "
                 "(and email_list / email_read / email_send for IMAP/SMTP email connections). ALWAYS call connector_list first before calling setup_connection so you reuse existing connections. "
                 "If no connection exists yet for a platform the user wants to use, call setup_connection "
@@ -540,7 +543,11 @@ def setup_connection(name, preset="rest", url="", policy="read", user="", imap="
         return f"connection '{name}' already exists; use connector_list or /connect show {name}"
     pname = (preset or "rest").strip().lower()
     if pname not in PRESETS:
-        return "ERROR: unknown preset. Choose one of: " + ", ".join(PRESETS)
+        hint = (" LinkedIn has no API for reading a personal profile, so there is no LinkedIn connection: ask the user to open their "
+                "profile, choose More (or Resources) > Save to PDF, and tell you where the PDF is; then read it and write the result."
+                if "linkedin" in f"{pname} {name} {url}".lower() else
+                " If the service has a public web page, use preset 'website'; otherwise tell the user it cannot be connected and suggest an alternative.")
+        return f"ERROR: there is no '{pname}' preset. Available: " + ", ".join(PRESETS) + "." + hint
     summary = f"Connect '{name}' (preset={pname}, policy={policy or 'read'}" + (f", url={url}" if url else "") + (f", user={user}" if user else "") + ")"
     if not confirm(summary):
         return "denied by user"

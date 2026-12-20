@@ -1,4 +1,6 @@
 """Always-on wake-word ('alf' / 'alfi') voice & camera service with mic-collision avoidance."""
+import itertools
+import queue
 import re
 import subprocess
 import sys
@@ -6,8 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import camera, core, media, reasoning, rules, settings
-from .agents import ORCH
+from . import camera, core, media, reasoning, rules, settings, tasks  # pylint: disable=unused-import
 from .cognition import ui_ack, ui_answer, ui_warn
 from .core import CFG, confirm
 from .preflight import preflight
@@ -15,11 +16,10 @@ from .preflight import preflight
 COMMANDS = core.__dict__.setdefault("COMMANDS", {})
 
 _SERVICE = {"thread": None, "stop": threading.Event(), "state": "stopped", "cam": False, "last_wake": ""}
-_HISTORY = [{"role": "system", "content": ORCH.system}]
 
 _WAKE_SYNONYMS = {
-    "alf": ("alf", "alph", "alef", "elf"),
-    "alfi": ("alfi", "alfie", "alphy", "alfy"),
+    "alf": ("alf", "alph", "alef", "elf", "alfe", "الف", "آلف", "علف"),
+    "alfi": ("alfi", "alfie", "alphy", "alfy", "alfey", "alfee", "alfی", "alfي", "الفی", "آلفی", "علفی"),
 }
 
 _CAMERA_INTENT_RE = re.compile(
@@ -54,10 +54,10 @@ def extract_wake_command(text, wake_words=None):
     if not words:
         return False, ""
     alt = "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
-    lead = rf"^(?:(?:hey|ok|okay|hi|hello|yo|please)\s+)*({alt})(?:\b|[,.:;!?])"
+    lead = rf"^(?:(?:hey|ok|okay|hi|hello|yo|please)\s+)*({alt})(?:\b|[,.:;!?،؛؟])"
     m = re.match(lead, raw, re.I)
     if m:
-        rest = re.sub(r"^[,.:;!?\s-]+", "", raw[m.end():]).strip()
+        rest = re.sub(r"^[,.:;!?،؛؟\s-]+", "", raw[m.end():]).strip()
         return True, rest
     # Also allow wake word at the end of a short address, e.g. "check my email, alfi"
     tail = rf"(?:,\s*|\s+)({alt})[.!?]*$"
@@ -66,6 +66,25 @@ def extract_wake_command(text, wake_words=None):
         before = raw[:m2.start()].strip(" ,.;:!?")
         return True, before
     return False, ""
+
+
+_GREETING_ONLY = re.compile(
+    r"^(?:hey|hi|hello|yo|ok|okay|yes|yeah|you there|are you there|are you listening|wake up|سلام|هی|الو|بیداری|هستی|اونجایی"
+    r"|(?:are|can|do) you (?:hear|hearing|listen|listening)(?: to)? me|are you (?:with me|awake|on|online|ready)|you hear me"
+    r"|(?:صدا(?:ی)?\s?م(?:و|را)?\s?)?می\s?‌?شنوی|صدامو داری|گوش می\s?‌?دی)"
+    r"(?:\s+(?:there|buddy|again|now|جان))?[\s,.!?؟،]*$", re.I)
+
+
+def is_just_a_call(cmd, wake_words=None):
+    """True when what's left after the wake word is nothing, another wake word, or a bare greeting ('hey', 'are you there?')."""
+    t = re.sub(r"[\s,.!?؟،؛:;-]+", " ", str(cmd or "")).strip()
+    if not t: return True
+    for _ in range(3):                                   # "Alf, Alfie" / "hey Alfi Alf"
+        matched, rest = extract_wake_command(t, wake_words)
+        if not matched: break
+        t = rest.strip(" ,.!?؟،")
+        if not t: return True
+    return bool(_GREETING_ONLY.match(t))
 
 
 def wants_camera(text):
@@ -84,10 +103,35 @@ def _build_service_prompt(prompt, cam_obs="", voice_tone=""):
         parts.append(f"[Voice tone & emotion cues]\n{voice_tone}")
     parts.append(
         "[Instruction]\nUnderstand both the user's request and their apparent emotion/tone from the camera and/or voice cues, "
-        "and answer directly, empathetically, and concisely."
+        "and answer directly, empathetically, and concisely, in the same language as the user prompt (Persian prompt -> Persian answer)."
     )
     parts.append(f"User prompt: {prompt}")
     return "\n\n".join(parts)
+
+
+def _languages(svc_cfg):
+    """Languages Whisper may hear: voice_service.languages (rules.json) or voice_languages (default en + fa),
+    plus stt_lang and the language the user asked Alf to talk in."""
+    from . import lang  # pylint: disable=import-outside-toplevel
+    langs = [str(x).strip().lower() for x in (svc_cfg.get("languages") or []) if str(x).strip()] or lang.stt_languages()
+    for extra in (CFG.get("stt_lang"), CFG.get("reply_lang")):
+        if extra in ("en", "fa") or (extra and extra == CFG.get("stt_lang")):
+            if extra not in langs: langs.append(extra)
+    return langs
+
+
+def _hint(wake_words):
+    return ", ".join(w.capitalize() for w in wake_words) + "."     # biases Whisper towards spelling the wake word correctly
+
+
+def _log_heard(text, verdict):
+    try:
+        f = settings.global_dir() / "voice.log"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        t = media._LAST_REC  # pylint: disable=protected-access
+        timing = f"  [rec {t.get('secs', '?')}s {t.get('reason', '?')}, stt {t.get('stt', '?')}s/{t.get('passes', '?')}]" if t else ""
+        with f.open("a", encoding="utf-8") as fh: fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {verdict:<14} {text}{timing}\n")
+    except OSError: pass
 
 
 def _capture_camera_with_notice(prompt=""):
@@ -98,79 +142,170 @@ def _capture_camera_with_notice(prompt=""):
     return camera.observe_user_camera(img, prompt)
 
 
-def _handle_wake_utterance(cmd, tone, use_cam, cfg_svc):
-    """Execute one wake-word-triggered command, opening camera or asking follow-up order when needed."""
-    followup_secs = int(cfg_svc.get("followup_seconds", 8) or 8)
-    speak_replies = bool(cfg_svc.get("speak_replies", True))
+# ---------------------------------------------------------------- parallel requests, one voice, permission by voice
+_JOBS = {"running": {}, "ids": itertools.count(1)}       # wake-word requests being worked on right now (id -> command)
+_JOBS_LOCK = threading.Lock()
+_SPEECH = threading.RLock()                                # one sentence at a time: parallel answers never talk over each other
+_TL = threading.local()                                    # .voice = True in a service task thread: permission is asked out loud
+_CONFIRMS = queue.Queue()                                  # permission questions waiting for the main (microphone) loop
+_INTERRUPT = threading.Event()                             # stops the current wake-word listen so a question can be asked
 
-    if not cmd:
-        print("🔊 Yes, I am listening.")
-        media.speak("Yes, I am listening.", wait=True)
-        follow = media.listen_with_cues(seconds=0 if sys.stdin.isatty() else followup_secs, auto_stop=True, max_seconds=max(followup_secs, 12))
-        cmd = follow.get("text", "")
+
+def _fa(text=""):
+    return bool(re.search(r"[\u0600-\u06FF]", text or "")) or CFG.get("reply_lang") == "fa"
+
+
+def _say_aloud(text, wait=True):
+    with _SPEECH:
+        media.wait_speaking()
+        media.speak(text, wait=wait)
+
+
+class _AnyEvent:   # pylint: disable=too-few-public-methods
+    def __init__(self, *events): self.events = events
+    def is_set(self): return any(e.is_set() for e in self.events)
+
+
+_YES = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|go ahead|do it|allow|approve|confirm)\b|بله|آره|باشه|انجام بده|اجازه می|مجازی|حتما", re.I)
+_NO = re.compile(r"\b(no|nope|don'?t|cancel|stop|deny|never)\b|^نه|\sنه\b|خیر|نکن|لغو|اجازه نمی", re.I)
+
+
+def _voice_confirm(msg):
+    """confirm() hook: inside a voice-service task, ask out loud and wait for yes / no (the main loop owns the microphone)."""
+    if not getattr(_TL, "voice", False) or _SERVICE.get("state") == "stopped": return None
+    item = {"msg": str(msg), "ev": threading.Event(), "ans": False, "fa": getattr(_TL, "fa", False)}
+    _CONFIRMS.put(item); _INTERRUPT.set()
+    item["ev"].wait(120)                                   # no answer = not allowed
+    return item["ans"]
+
+
+core.CONFIRM_HOOKS.append(_voice_confirm)
+
+
+def _serve_confirms(cfg_svc):
+    """Ask each pending permission question out loud and listen for the answer (runs in the microphone loop)."""
+    while not _CONFIRMS.empty():
+        item = _CONFIRMS.get()
+        short = re.sub(r"\s+", " ", item["msg"]).strip()[:180]
+        q = (f"برای این کار اجازه می‌خواهم: {short}. انجام بدهم؟ بگو بله یا نه." if item["fa"]
+             else f"I need your permission: {short}. Should I go ahead? Say yes or no.")
+        print(f"🔐 {q}", flush=True)
+        ans = None
+        for attempt in range(2):
+            _say_aloud(q if attempt == 0 else ("بله یا نه؟" if item["fa"] else "Yes or no?"))
+            heard = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=8, quiet=True, stdin_stop=False,
+                                           languages=_languages(cfg_svc)).get("text", "").strip()
+            _log_heard(heard, "permission answer")
+            if _NO.search(heard): ans = False; break
+            if _YES.search(heard): ans = True; break
+        item["ans"] = bool(ans)
+        print("  " + ("✅ allowed" if ans else "⛔ not allowed" + (" (no clear yes)" if ans is None else "")), flush=True)
+        item["ev"].set()
+
+
+def _prepare_wake(cmd, tone, use_cam, cfg_svc):
+    """Everything that needs the microphone: a bare call ('Alfi' -> 'Yes?'), stop, bare 'open camera'.
+    Returns (status, cmd, tone, cam_needed); status is 'run', 'stop' or 'listening'."""
+    followup_secs = int(cfg_svc.get("followup_seconds", 10) or 10)
+    wake_words = rules.load_rules().get("wake_words")
+    tries = 0
+    while is_just_a_call(cmd, wake_words):
+        if tries >= 2:
+            print("  (no request heard — say my name again when you need me)")
+            return "listening", cmd, tone, False
+        fa = _fa(cmd)
+        prompt = ("بله؟" if fa else "Yes?") if tries == 0 else ("بفرمایید، گوش می‌دهم." if fa else "I'm listening.")
+        print(f"🔊 {prompt}")
+        _say_aloud(prompt)
+        follow = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=followup_secs, quiet=True, stdin_stop=False,
+                                        languages=_languages(cfg_svc), hint=_hint(wake_words or ["alf", "alfi"]))
+        heard = follow.get("text", "").strip()
         tone = follow.get("tone", "") or tone
-        if not cmd:
-            print("  (no follow-up command heard)")
-            return "continue"
+        tries += 1
+        if not heard: continue
+        _log_heard(heard, "follow-up")
+        matched, rest = extract_wake_command(heard, wake_words)
+        cmd = rest if matched else heard            # "Alfie, what time is it" -> "what time is it"; "Alfie" -> ask again
 
-    if cmd.strip().lower().rstrip(".!?") in ("stop service", "exit service", "quit service", "stop listening"):
-        media.speak("Stopping voice service. Goodbye.", wait=True)
-        return "stop"
+    if cmd.strip().lower().rstrip(".!?") in ("stop service", "exit service", "quit service", "stop listening") or \
+            re.search(r"سرویس رو (خاموش|متوقف) کن|گوش نده", cmd):
+        _say_aloud("سرویس را متوقف می‌کنم. خداحافظ." if _fa(cmd) else "Stopping voice service. Goodbye.")
+        return "stop", cmd, tone, False
 
     cam_needed = use_cam or (bool(cfg_svc.get("open_camera_on_camera_command", True)) and wants_camera(cmd))
     if cam_needed and is_bare_camera_open(cmd):
         print("📷 Opening camera — I can see you. Speak your order now.")
-        media.speak("Camera is open and I can see you. Speak your order now.", wait=True)
-        follow = media.listen_with_cues(seconds=0, auto_stop=True, max_seconds=max(followup_secs, 15))
+        _say_aloud("Camera is open and I can see you. Speak your order now.")
+        follow = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=max(followup_secs, 10), quiet=True, stdin_stop=False, languages=_languages(cfg_svc))
         if follow.get("text"):
             cmd = follow["text"]
             tone = follow.get("tone", "") or tone
+    return "run", cmd, tone, cam_needed
 
-    print(f"🎙️  [wake] {cmd}")
-    if tone:
-        print(f"  🎭 voice cues: {tone}")
-    print("🔊 Voice received, working on your request.")
-    if speak_replies:
-        media.speak("Voice received, working on your request.", wait=False)
 
+def _execute(cmd, tone, cam_needed, cfg_svc, job_id=None):
+    """Work on one request and speak the answer (runs in its own thread when several requests overlap)."""
+    speak_replies = bool(cfg_svc.get("speak_replies", True))
+    _TL.voice, _TL.fa = True, _fa(cmd)
     obs = ""
     if cam_needed:
         try:
             obs = _capture_camera_with_notice(cmd)
         except Exception as e:
             ui_warn(f"camera skipped: {e}")
-
     task = _build_service_prompt(cmd, cam_obs=obs, voice_tone=tone)
-    ui_ack()
-    prev_service_mode = CFG.get("service_mode", False)
-    prev_yes = CFG.get("yes", False)
-    CFG["service_mode"] = True
-    if rules.load_rules().get("constraints", {}).get("never_auto_approve_in_service", True):
-        CFG["yes"] = False
     try:
         note = preflight(cmd)
-        if note is None:
-            reply = "cancelled"
-        else:
-            _HISTORY[0]["content"] = ORCH.system
-            _HISTORY.append({"role": "user", "content": task + note})
-            reply = reasoning.think_act_reflect(ORCH, _HISTORY, cmd)
+        reply = "cancelled" if note is None else tasks.run(task + note, cmd)      # every wake-word command is its own task session
+    except Exception as e:
+        reply = f"⛔ {type(e).__name__}: {e}"
     finally:
-        CFG["service_mode"] = prev_service_mode
-        CFG["yes"] = prev_yes
+        _TL.voice = False
+        if job_id is not None:
+            with _JOBS_LOCK: _JOBS["running"].pop(job_id, None)
+    tag = f" (request #{job_id}: {cmd[:50]})" if job_id is not None else ""
+    with _SPEECH:                                              # the answer is printed and spoken together, one task at a time
+        media.wait_speaking()
+        ui_answer(reply)
+        print(f"  ✓ Confirmed: your request has been responded to{tag}.", flush=True)
+        if speak_replies:
+            media.speak(reply, wait=True)                      # the answer only; then silent standby until its name is called
+    return reply
 
-    media.wait_speaking()
-    ui_answer(reply)
-    print("  ✓ Confirmed: your request has been responded to.", flush=True)
-    if speak_replies:
-        media.speak(reply, wait=True)
-        media.speak("Your request has been responded to. I am listening.", wait=True)
-    return "continue"
+
+def _handle_wake_utterance(cmd, tone, use_cam, cfg_svc, background=False):
+    """One wake-word request: ask what's needed by voice, acknowledge, then work on it — in the background when
+    background=True, so Alf keeps listening and can take another request at the same time."""
+    status, cmd, tone, cam_needed = _prepare_wake(cmd, tone, use_cam, cfg_svc)
+    if status != "run": return status
+    print(f"🎙️  [wake] {cmd}")
+    if tone:
+        print(f"  🎭 voice cues: {tone}")
+    with _JOBS_LOCK: busy = list(_JOBS["running"].values())
+    fa = _fa(cmd)
+    ack = (("باشه، این رو هم انجام می‌دهم." if fa else "Got it, I'll work on that too.") if busy
+           else ("باشه، فهمیدم." if fa else "Got it."))
+    print(f"🔊 {ack} (voice received — working on your request" + (f"; also still on: {'; '.join(b[:40] for b in busy)}" if busy else "") + ")")
+    if cfg_svc.get("speak_replies", True) and cfg_svc.get("acknowledge", True):
+        _say_aloud(ack, wait=not background)                   # a short "caught it"; the answer follows, then silent standby
+    ui_ack()
+    if not background:
+        prev_service_mode, prev_yes = CFG.get("service_mode", False), CFG.get("yes", False)
+        CFG["service_mode"] = True
+        if rules.load_rules().get("constraints", {}).get("never_auto_approve_in_service", True): CFG["yes"] = False
+        try: _execute(cmd, tone, cam_needed, cfg_svc)
+        finally: CFG["service_mode"], CFG["yes"] = prev_service_mode, prev_yes
+        return "listening"
+    job_id = next(_JOBS["ids"])
+    with _JOBS_LOCK: _JOBS["running"][job_id] = cmd
+    threading.Thread(target=_execute, args=(cmd, tone, cam_needed, cfg_svc, job_id), daemon=True, name=f"alf-voice-task-{job_id}").start()
+    return "listening"
 
 
 def run_service(stop_event=None, use_cam=False, foreground=True):
     """Run the always-on wake-word ('alf' / 'alfi') voice + camera service."""
     media.ensure_stt_ready()
+    media.tts.preload()
     stop_ev = stop_event or _SERVICE["stop"]
     stop_ev.clear()
     _SERVICE["cam"] = use_cam
@@ -181,43 +316,73 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
     chunk_secs = max(int(svc_cfg.get("chunk_seconds", 3) or 3), 2)
     avoid_collision = bool(svc_cfg.get("avoid_mic_collision", True))
     require_wake = bool(svc_cfg.get("require_wake_word", True))
+    show_heard = bool(svc_cfg.get("show_heard", True))
+    langs, hint = _languages(svc_cfg), _hint(wake_words)
+    accept = (lambda t: extract_wake_command(t, wake_words)[0]) if require_wake else None
+    window = float(svc_cfg.get("conversation_seconds", 0) or 0)    # opt-in: after an answer, accept speech without the name for this long
+    convo_until = 0.0
+    parallel = bool(svc_cfg.get("parallel", True))                  # keep listening while requests are worked on
+    prev_mode = (CFG.get("service_mode", False), CFG.get("yes", False))
+    CFG["service_mode"] = True
+    if cfg.get("constraints", {}).get("never_auto_approve_in_service", True): CFG["yes"] = False   # always ask (by voice) first
 
     if foreground:
         print(f"🟢 Alf always-on service started (wake words: {', '.join(wake_words)} | camera: {'always' if use_cam else 'on demand'})")
         print("   Avoids microphone collisions with other apps automatically. Press Ctrl+C to stop.", flush=True)
+        print(f"   Languages: {', '.join(langs)} (rules.json voice_service.languages)" + ("" if media._webrtc_vad() else  # pylint: disable=protected-access
+              " | tip: /install webrtcvad ignores music and TV better"), flush=True)
+        name, name2 = wake_words[0].capitalize(), wake_words[-1].capitalize()
+        print(f"\n   How to talk to me — I stay silent until you call my name:\n"
+              f"     • \"{name}, open Chrome\"  ·  \"{name2}, what time is it in the US?\"  ·  \"الف، کروم رو باز کن\"\n"
+              f"     • just \"{name2}\" → I say \"Yes?\" and wait {int(svc_cfg.get('followup_seconds', 10) or 10)} s for your request\n"
+              f"     • I answer in the language you speak; \"{name}, speak Persian\" / \"{name}, answer in English\" switches\n"
+              f"     • \"{name}, stop service\" stops me  ·  speech without my name is ignored (logged in ~/.alf/voice.log)\n", flush=True)
         if svc_cfg.get("speak_replies", True):
-            media.speak("Alf service is online. Call me Alf or Alfi whenever you need me.", wait=True)
+            media.speak("سلام، من الف هستم. هر وقت کاری داشتی، اسمم را صدا بزن." if CFG.get("reply_lang") == "fa"
+                        else "Alf is online. Just say Alf, then what you need.", wait=True)
 
     yielded_msg = False
     announced_listen = False
+    busy_ticks = 0
     try:
         while not stop_ev.is_set():
             if avoid_collision and media.is_mic_busy_by_other():
                 _SERVICE["state"] = "mic_busy"
                 announced_listen = False
-                if foreground and not yielded_msg:
-                    print("  ⏸ microphone is in use by another app — yielding...", flush=True)
+                busy_ticks += 1
+                if foreground and not yielded_msg and busy_ticks >= 2:          # a blip right after our own recording is not "another app"
+                    print("  ⏸ microphone is in use by another app (a call, dictation, a browser tab, another Alf…) — waiting until it's free", flush=True)
                     yielded_msg = True
                 stop_ev.wait(1.2)
                 continue
+            busy_ticks = 0
             if yielded_msg:
                 if foreground: print("  ▶ microphone is free again — resuming wake-word listening", flush=True)
                 yielded_msg = False
 
+            _serve_confirms(svc_cfg)                    # a running request is waiting for your yes / no
+            while media.is_speaking() and not stop_ev.is_set() and _CONFIRMS.empty():
+                stop_ev.wait(0.2)                       # don't listen while Alf talks: it would hear itself
+            in_convo = time.time() < convo_until
             _SERVICE["state"] = "listening"
+            if foreground and in_convo and not announced_listen:
+                print(f"🎙️  Listening (no need to say '{wake_words[0]}' for {int(convo_until - time.time())} s)...", flush=True)
+                announced_listen = True
             if foreground and not announced_listen:
                 print(f"🎙️  Listening for {' / '.join(wake_words)}...", flush=True)
                 announced_listen = True
+            media.SPEECH_STARTED.clear()
             try:
                 heard_info = media.listen_with_cues(
                     seconds=0,
                     auto_stop=True,
-                    silence_sec=1.5,
-                    max_seconds=25,
-                    start_timeout_sec=max(chunk_secs, 5),
+                    silence_sec=max(media.voice_silence_sec(), 0.9),   # 'Alf ... open chrome': a short pause after the name must not split it
+                    max_seconds=None,          # the voice_max_seconds setting
+                    start_timeout_sec=max(1, min(15, convo_until - time.time())) if in_convo else max(chunk_secs, 15),
+                    hint=hint, languages=langs, accept=None if in_convo else accept,
                     quiet=True,
                     stdin_stop=False,
-                    stop_event=stop_ev,
+                    stop_event=_AnyEvent(stop_ev, _INTERRUPT, media.SPEECH_STARTED),   # Alf started talking: stop, it would hear itself
                 )
             except KeyboardInterrupt:
                 break
@@ -227,13 +392,34 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
                 if foreground: ui_warn(f"service mic pause: {e}")
                 stop_ev.wait(2.0)
                 continue
+            if _INTERRUPT.is_set():                     # a permission question cut this listen short: ask it first
+                _INTERRUPT.clear(); announced_listen = False
+                continue
 
             heard = heard_info.get("text", "").strip()
             tone = heard_info.get("tone", "")
-            if not heard:
+            if media.SPEECH_STARTED.is_set() or (heard and media.is_own_echo(heard)):
+                if heard: _log_heard(heard, "own voice")
+                announced_listen = False
+                continue                                # Alf's own answer came back through the microphone
+            if heard_info.get("ignored"):
+                _log_heard(heard, heard_info["ignored"])
+                if foreground and show_heard:
+                    print(f"  · ignored {heard_info['ignored']}" + (f': "{heard[:60]}"' if heard else "") + f" — say '{wake_words[0]}' first", flush=True)
                 continue
+            if not heard:
+                if in_convo and time.time() >= convo_until: announced_listen = False
+                continue
+            _log_heard(heard, "conversation" if in_convo else "wake")
+            if foreground and CFG.get("voice_timing", True):
+                t = media._LAST_REC  # pylint: disable=protected-access
+                print(f"  ⏱ heard in {t.get('secs', '?')}s (ended: {t.get('reason', '?')}), understood in {t.get('stt', '?')}s"
+                      f" ({t.get('passes', '?')} pass{'es' if t.get('passes') != 1 else ''})", flush=True)
 
-            if require_wake:
+            if in_convo:
+                matched, rest = extract_wake_command(heard, wake_words)
+                cmd = rest if matched else heard
+            elif require_wake:
                 matched, cmd = extract_wake_command(heard, wake_words)
                 if not matched:
                     continue
@@ -244,16 +430,26 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
             _SERVICE["last_wake"] = cmd or "(wake word)"
             announced_listen = False
             try:
-                status = _handle_wake_utterance(cmd, tone, use_cam, svc_cfg)
+                status = _handle_wake_utterance(cmd, tone, use_cam, svc_cfg, background=parallel)
                 if status == "stop":
                     stop_ev.set()
                     break
+                convo_until = time.time() + window if status == "listening" and window > 0 else 0.0
             except KeyboardInterrupt:
                 break
             except Exception as e:
                 ui_warn(f"service task error: {e}")
     finally:
         _SERVICE["state"] = "stopped"
+        while not _CONFIRMS.empty():                    # nobody is listening any more: pending questions are answered "no"
+            item = _CONFIRMS.get(); item["ans"] = False; item["ev"].set()
+        busy = [t for t in threading.enumerate() if t.name.startswith("alf-voice-task-")]
+        if busy and foreground: print(f"  ⏳ finishing {len(busy)} running request(s)… (Ctrl+C to quit now)", flush=True)
+        try:
+            for t in busy: t.join(timeout=60)
+        except KeyboardInterrupt:
+            pass
+        CFG["service_mode"], CFG["yes"] = prev_mode
         if foreground:
             print("🔴 Alf service stopped.", flush=True)
 
@@ -262,6 +458,7 @@ def start_background_service(use_cam=False):
     if _SERVICE["thread"] is not None and _SERVICE["thread"].is_alive():
         return "Alf background service is already running."
     media.ensure_stt_ready()
+    media.tts.preload()
     _SERVICE["stop"].clear()
     t = threading.Thread(target=run_service, kwargs={"stop_event": _SERVICE["stop"], "use_cam": use_cam, "foreground": False}, daemon=True, name="alf-voice-service")
     _SERVICE["thread"] = t

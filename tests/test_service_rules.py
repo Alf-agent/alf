@@ -69,8 +69,9 @@ class ServiceAndRulesTest(unittest.TestCase):
         self.assertIn("[Live camera observation & user emotion]", captured_prompts[0][0])
         self.assertIn("User at desk looking focused.", captured_prompts[0][0])
         self.assertEqual(captured_prompts[0][1], "open camera and check my desk")
-        self.assertIn("Voice received, working on your request.", spoken)
-        self.assertIn("Your request has been responded to. I am listening.", spoken)
+        # silent standby: after the startup intro (off here: speak_replies defaults on but the intro runs only in foreground),
+        # Alf says nothing but the answer itself
+        self.assertEqual(spoken, ["Got it.", "I see your laptop and you look focused."])
 
     def test_rules_constraints_block_disallowed_tools_and_ask_permission(self):
         rules_path = self.rules.rules_file("global")

@@ -89,7 +89,7 @@ EXTRA = {}   # agent name -> label shown to the orchestrator
 
 def announce(name, label):
     EXTRA[name] = label
-    REG["delegate"]["params"]["agent"] = ("string", "coder tester reviewer researcher writer designer downloader" + "".join(f" {n}" for n in EXTRA))
+    REG["delegate"]["params"]["agent"] = ("string", "coder tester reviewer researcher writer designer downloader architect" + "".join(f" {n}" for n in EXTRA))
     mark = f"[sub-agent {name}]"
     if mark not in ORCH.system:
         ORCH.system += (f" {mark} {label}: delegate to it with agent='{name}' when the user asks to use it. You stay in control of the process: give it full context and "

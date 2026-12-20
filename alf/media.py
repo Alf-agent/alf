@@ -18,13 +18,14 @@ import time
 import urllib.parse
 import urllib.request
 import wave
+import zlib
 from pathlib import Path
 try:
     import fcntl
 except ImportError:
     fcntl = None
 from openai import OpenAI
-from . import settings
+from . import settings, tts
 from .core import CFG, ROOT, as_list, confirm, safe, tool
 from .deps import MissingDependency, have, need, stt_key
 from .fs import write_file
@@ -71,14 +72,10 @@ def generate_image(prompt, path, width=768, height=768):
 
 def synth(text, f, voice=""):
     f.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.which("say"):
-        raw = f.with_suffix(".aiff")
-        subprocess.run(["say", *(["-v", voice] if voice else []), "-o", str(raw), text], check=True)
-    elif shutil.which("piper") and os.getenv("PIPER_MODEL"):
-        raw = f.with_suffix(".wav")
-        subprocess.run(["piper", "--model", os.getenv("PIPER_MODEL"), "--output_file", str(raw)], input=text, text=True, check=True)
-    else:
-        raise RuntimeError("no TTS engine: macOS 'say' or 'piper' (pip install piper-tts, set PIPER_MODEL) required")
+    prev = CFG.get("voice")
+    if voice: CFG["voice"] = voice
+    try: raw = tts.synth_file(tts.for_ear(clean_for_speech(text) or text, max_chars=0), f)
+    finally: CFG["voice"] = prev
     if raw != f:
         if not shutil.which("ffmpeg"): return raw
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), str(f)], check=True); raw.unlink()
@@ -198,9 +195,37 @@ _SILENCE_HALLUCINATIONS = {
     "thanks for watching", "thanks for watching.", "bye", "bye.",
     "goodbye", "goodbye.", "mbc news", "...", ".",
 }
+# Credits Whisper "hears" in silence/music (learned from subtitled training videos), in any language.
+_CREDIT_HALLUCINATION = re.compile(
+    r"субтитр|редактор|корректор|продолжение следует|amara\.org|subtitles? by|captions? by|thanks? for watching|"
+    r"please subscribe|untertitel|sous-titr|altyaz|çeviri|izlediğiniz|teşekkür|subtítulos|sottotitoli|legendas|napisy|ondertitel|"
+    r"ترجمه و زیرنویس|زیرنویس|請不吝|字幕|ご視聴", re.I)
 
 
-def _mlx_transcribe(p, repo, lang):
+def fits_language(text, lang):
+    """Does the text look like it is really in `lang`? A clip forced to 'en' can still come back as Turkish or Japanese."""
+    t = str(text or "")
+    letters = re.findall(r"[^\W\d_]", t)
+    if not letters: return False
+    fa = sum(1 for c in letters if "\u0600" <= c <= "\u06FF" or "\uFB50" <= c <= "\uFEFF")
+    ascii_ = sum(1 for c in letters if c.isascii())
+    other = len(letters) - fa - ascii_                      # Cyrillic, CJK, Turkish ı/ş/ğ, French accents...
+    if other > len(letters) // 12: return False           # "Jesu märk" (German) is not English
+    if lang == "fa": return fa >= 2
+    if lang == "en": return fa == 0
+    return True
+
+
+_LAST_STT = {"language": ""}
+
+
+def _mean_logprob(segs):
+    """Whisper's own confidence for a transcript (mean segment avg_logprob; about -0.1 clear .. -0.7+ guessing)."""
+    vals = [float(x.get("avg_logprob")) for x in (segs or []) if isinstance(x, dict) and x.get("avg_logprob") is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def _mlx_transcribe(p, repo, lang, prompt=""):
     import mlx_whisper
     need("ffmpeg")
     sig = set(inspect.signature(mlx_whisper.transcribe).parameters)
@@ -211,6 +236,7 @@ def _mlx_transcribe(p, repo, lang):
     if "compression_ratio_threshold" in sig: kw["compression_ratio_threshold"] = 2.4
     if "logprob_threshold" in sig: kw["logprob_threshold"] = -1.0
     if "verbose" in sig: kw["verbose"] = None
+    if prompt and "initial_prompt" in sig: kw["initial_prompt"] = prompt
     prev_pb = os.environ.get("HF_HUB_DISABLE_PROGRESS_BARS")
     if _is_stt_cached(repo, "mlx_whisper"):
         _quiet_hf_progress()
@@ -219,25 +245,38 @@ def _mlx_transcribe(p, repo, lang):
     finally:
         if prev_pb is None: os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
         else: os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = prev_pb
+    _LAST_STT["language"] = str((res or {}).get("language") or lang or "") if isinstance(res, dict) else lang
     segs = res.get("segments") if isinstance(res, dict) else None
+    _LAST_STT["logprob"] = _mean_logprob(segs)
     if isinstance(segs, list) and segs:
         kept = [str(s.get("text", "")).strip() for s in segs if float(s.get("no_speech_prob", 0.0) or 0.0) < 0.75]
         return " ".join(x for x in kept if x).strip()
     return str((res or {}).get("text", "")).strip()
 
 
-def transcribe_file(p, language=""):
+_FW_MODEL = {}
+
+
+def transcribe_file(p, language="", prompt=""):
+    _LAST_STT["passes"] = _LAST_STT.get("passes", 0) + 1
     lang = (language or CFG.get("stt_lang") or os.getenv("STT_LANG", "")).strip()
     if have("mlx_whisper"):
         repo = _ensure_stt_model_permission(str(CFG.get("stt_model") or os.getenv("STT_MODEL", "mlx-community/whisper-large-v3-turbo")), "mlx_whisper")
-        return _mlx_transcribe(p, repo, lang)
+        return _mlx_transcribe(p, repo, lang, prompt)
     if have("faster_whisper"):
         from faster_whisper import WhisperModel
         m = _ensure_stt_model_permission(str(CFG.get("stt_model") or os.getenv("STT_MODEL", "small")), "faster_whisper")
-        segs, _ = WhisperModel(m, compute_type="int8").transcribe(
-            str(p), language=lang or None, vad_filter=True, condition_on_previous_text=False, no_speech_threshold=0.6
+        if _FW_MODEL.get("name") != m:          # load once and keep it: reloading the model on every utterance costs seconds
+            _FW_MODEL.update(name=m, model=WhisperModel(m, compute_type="int8"))
+        segs, info = _FW_MODEL["model"].transcribe(
+            str(p), language=lang or None, vad_filter=True, condition_on_previous_text=False, no_speech_threshold=0.6, initial_prompt=prompt or None
         )
-        return " ".join(s.text.strip() for s in segs)
+        segs = list(segs)
+        text = " ".join(s.text.strip() for s in segs)
+        _LAST_STT["logprob"] = _mean_logprob([{"avg_logprob": s.avg_logprob} for s in segs])
+        _LAST_STT["language"] = getattr(info, "language", "") or lang
+        return text
+    _LAST_STT["language"] = lang
     remote = _transcribe_remote(p, lang)
     if remote is not None: return remote
     raise MissingDependency(stt_key())
@@ -297,65 +336,189 @@ def _mic_error(stderr):
     return f"recording failed{hint}: {(stderr or '')[-300:]}"
 
 
-def _record_vad(out, src_args, silence_sec=1.6, max_seconds=25, start_timeout_sec=10, quiet=False, stdin_stop=True, stop_event=None):
-    """Record 16kHz mono PCM with adaptive noise floor until trailing silence after speech, Enter key, or max_seconds."""
+CFG.setdefault("voice_silence_sec", "0.8")   # pause that ends an utterance (0.6-1.2 s is typical for voice assistants)
+CFG.setdefault("voice_max_seconds", 15)       # hard cap for one utterance once speech has started
+CFG.setdefault("vad", "auto")                 # auto (webrtcvad if installed, else energy) | webrtc | energy
+settings.SCALARS.update({"voice_silence_sec": "str", "voice_max_seconds": "int", "vad": "str"})
+
+_FRAME_MS = 30
+_FRAME_BYTES = 16000 * 2 * _FRAME_MS // 1000      # 960 bytes = 30 ms of 16 kHz mono s16le (a frame size webrtcvad accepts)
+
+
+def voice_silence_sec(default=0.8):
+    try: return min(max(float(CFG.get("voice_silence_sec") or default), 0.3), 4.0)
+    except (TypeError, ValueError): return default
+
+
+class _RawVad:   # pylint: disable=too-few-public-methods
+    """The WebRTC VAD straight from its compiled module. webrtcvad.py itself imports pkg_resources, which newer
+    setuptools no longer ship, so `import webrtcvad` fails even though the detector is installed and works."""
+    def __init__(self, mode=2):
+        import _webrtcvad  # pylint: disable=import-outside-toplevel,import-error
+        self._m = _webrtcvad
+        self._vad = _webrtcvad.create(); _webrtcvad.init(self._vad); _webrtcvad.set_mode(self._vad, mode)
+
+    def is_speech(self, buf, sample_rate, length=None):
+        return self._m.process(self._vad, sample_rate, buf, length or len(buf) // 2)
+
+
+_VAD_CACHE = {}
+
+
+def _webrtc_vad():
+    if str(CFG.get("vad", "auto")).lower() == "energy": return None
+    try:
+        import webrtcvad  # pylint: disable=import-outside-toplevel
+        return webrtcvad.Vad(2)
+    except Exception:
+        pass
+    try:
+        return _RawVad(2)
+    except Exception:
+        return None
+
+
+class Endpointer:  # pylint: disable=too-many-instance-attributes
+    """Decides, frame by frame, when an utterance starts and when it is FINISHED.
+
+    Best practices used by voice assistants:
+    - calibrate the noise floor first and keep tracking it (fast down, slow up), also after speech started
+    - hysteresis: a higher threshold to START speech than to CONTINUE it, plus a level relative to the speaker's own loudness
+    - speech starts only after several voiced frames (a click or a cough onset is not speech)
+    - an utterance ends after a short trailing pause (endpointing); short commands end sooner, long dictation tolerates thinking pauses
+    - a lone voiced frame inside the pause does not restart it
+    - optional WebRTC VAD as a second opinion, so steady noise (fans, hum) is not taken for speech
+    """
+    SKIP, CALIB = 5, 10            # frames: mic-open transient (150 ms), noise calibration (300 ms)
+
+    def __init__(self, silence_sec=0.8, max_speech_sec=15.0, start_timeout_sec=8.0, vad=None, ambient=None):
+        self.silence_sec, self.max_speech_sec, self.start_timeout_sec, self.vad = silence_sec, max_speech_sec, start_timeout_sec, vad
+        self.ambient = ambient          # room level learned by earlier listens: talking right as the mic opens must not become "the noise floor"
+        self.n, self.noise, self.calib, self.level = 0, 45.0, [], 0.0
+        self.recent, self.started, self.start_frame, self.voiced_frames = [], False, 0, 0
+        self.trailing, self.run, self.done, self.reason = 0, 0, False, ""
+        self.peak, self.window = 0.0, []   # speaker's loudness (slow decay) and the last 0.45 s of frame levels
+
+    def _voiced(self, rms, raw):
+        start_t = max(60.0, min(self.noise * 2.6, 900.0))
+        cont_t = max(45.0, min(self.noise * 1.7, 700.0), self.level * 0.12, self.peak * 0.22)   # quieter than ~1/5 of your voice = pause
+        energy = rms > (cont_t if self.started else start_t)
+        if not energy or self.vad is None or len(raw) != _FRAME_BYTES: return energy
+        try: speech = self.vad.is_speech(raw, 16000)
+        except Exception: return energy
+        return speech or rms > start_t * 2.5      # loud and clearly above the floor counts even if the VAD hesitates
+
+    def _steady(self):
+        """Background sound that stays flat (fan, hum, TV bed) after you stop. Speech rises and falls with every syllable."""
+        w = self.window
+        if len(w) < 15 or not self.peak: return False
+        mean = sum(w) / len(w)
+        if mean >= self.peak * 0.6: return False
+        sd = math.sqrt(sum((x - mean) ** 2 for x in w) / len(w))
+        return sd / max(mean, 1.0) < 0.18
+
+    def endpoint_sec(self):
+        dur = self.voiced_frames * _FRAME_MS / 1000
+        if dur < 1.2: return self.silence_sec * 0.85      # "open chrome": answer quickly
+        if dur < 6.0: return self.silence_sec
+        return self.silence_sec * 1.3                     # long dictation: allow thinking pauses
+
+    def feed(self, raw):
+        """Feed one 30 ms frame. Returns True when the utterance is finished (see .reason)."""
+        self.n += 1
+        samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
+        if not samples or self.n <= self.SKIP: return False
+        rms = math.sqrt(sum(x * x for x in samples) / len(samples))
+        if len(self.calib) < self.CALIB and not self.started:
+            self.calib.append(rms); self.noise = max(15.0, sorted(self.calib)[len(self.calib) // 2])
+            if self.ambient: self.noise = min(self.noise, max(15.0, self.ambient * 1.5))
+            return False
+        voiced = self._voiced(rms, raw)
+        if self.started:
+            self.window = (self.window + [rms])[-15:]
+            if voiced and self._steady():
+                voiced = False
+                self.noise = max(self.noise, min(sum(self.window) / len(self.window), 700.0))   # learn the new background level
+        if not voiced:
+            self.noise = max(15.0, 0.9 * self.noise + 0.1 * rms if rms < self.noise else 0.995 * self.noise + 0.005 * rms)
+        self.recent = (self.recent + [voiced])[-6:]
+        if not self.started:
+            if sum(self.recent) >= 4:                       # >= 120 ms of speech in the last 180 ms
+                self.started, self.start_frame, self.voiced_frames = True, self.n - len(self.recent), sum(self.recent)
+                self.level = rms
+            elif (self.n - self.SKIP) * _FRAME_MS / 1000 >= self.start_timeout_sec:
+                self.done, self.reason = True, "no speech"
+            return self.done
+        self.run = self.run + 1 if voiced else 0
+        if voiced:
+            self.voiced_frames += 1; self.level = 0.9 * self.level + 0.1 * rms if self.level else rms
+            self.peak = max(self.peak * 0.998, rms)
+            if self.run >= 2: self.trailing = 0             # real speech again (not a single click)
+            else: self.trailing += 1
+        else:
+            self.trailing += 1
+        if self.trailing * _FRAME_MS / 1000 >= self.endpoint_sec():
+            self.done, self.reason = True, "end of speech"
+        elif (self.n - self.start_frame) * _FRAME_MS / 1000 >= self.max_speech_sec:
+            self.done, self.reason = True, "max length"
+        return self.done
+
+    def trim(self, frames):
+        """Keep 300 ms before speech started and 250 ms after it ended: shorter audio = faster, cleaner transcription."""
+        first = max(self.start_frame - 10, 0)
+        last = len(frames) - max(self.trailing - 8, 0) if self.done and self.reason == "end of speech" else len(frames)
+        return frames[first:max(last, first + 1)]
+
+
+_AMBIENT = {}      # the room's background level, remembered between listens
+_LAST_REC = {}     # how the last recording ended (for the timing line in ~/.alf/voice.log)
+
+
+def _record_vad(out, src_args, silence_sec=None, max_seconds=None, start_timeout_sec=8, quiet=False, stdin_stop=True, stop_event=None):
+    """Record 16 kHz mono until the speaker has FINISHED (short trailing pause), Enter, or the length cap. Returns False if nobody spoke."""
+    silence_sec = voice_silence_sec() if silence_sec is None else float(silence_sec)
+    max_seconds = float(max_seconds or CFG.get("voice_max_seconds") or 15)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *src_args, "-f", "s16le", "-ar", "16000", "-ac", "1", "pipe:1"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    chunk_bytes = 3200  # 100ms @ 16kHz * 2 bytes
-    max_chunks = max(int(max_seconds * 10), 10)
-    sil_limit = max(int(silence_sec * 10), 6)
-    wait_limit = max(int(start_timeout_sec * 10), 20)
-    frames, baseline, noise, heard_speech, speech_streak, sil_chunks = [], [], 45.0, False, 0, 0
-    is_tty = stdin_stop and sys.stdin.isatty()
+    ep = Endpointer(silence_sec=silence_sec, max_speech_sec=max_seconds, start_timeout_sec=start_timeout_sec, vad=_webrtc_vad(),
+                    ambient=_AMBIENT.get("noise"))
+    t0 = time.time()
+    frames, is_tty, shown = [], stdin_stop and sys.stdin.isatty(), False
     if not quiet:
-        print(f"🎙️  listening (speak naturally; auto-stops on silence, or press Enter; max {max_seconds}s)...")
+        print(f"🎙️  listening… speak naturally; I stop when you pause (~{silence_sec:g}s) or when you press Enter")
+    hard_cap = int((start_timeout_sec + max_seconds + 2) * 1000 / _FRAME_MS)
     try:
-        for idx in range(max_chunks):
+        for _ in range(hard_cap):
             if stop_event is not None and stop_event.is_set(): break
-            raw = proc.stdout.read(chunk_bytes)
+            raw = proc.stdout.read(_FRAME_BYTES)
             if not raw: break
             frames.append(raw)
-            samples = array.array("h"); samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
-            if samples:
-                rms = math.sqrt(sum(s * s for s in samples) / len(samples))
-                peak = max(abs(s) for s in samples)
-                if idx < 2:
-                    pass  # skip CoreAudio mic-open transient
-                elif idx < 6:
-                    baseline.append(rms)
-                    noise = max(15.0, sum(baseline) / len(baseline))
-                else:
-                    thresh = max(65.0, min(noise * 2.2, 800.0))
-                    is_speech = rms > thresh or (peak > max(320.0, noise * 5.0))
-                    if is_speech:
-                        speech_streak += 1
-                        sil_chunks = 0
-                        if speech_streak >= 2 or rms > thresh * 1.8:
-                            heard_speech = True
-                    else:
-                        speech_streak = 0
-                        if heard_speech:
-                            sil_chunks += 1
-                            if sil_chunks >= sil_limit: break
-                        else:
-                            noise = max(15.0, 0.85 * noise + 0.15 * rms)
-                            if idx >= wait_limit: break
-            if is_tty:
+            if ep.feed(raw): break
+            if ep.started and not shown and not quiet:
+                print("   ● hearing you…", flush=True); shown = True
+            if is_tty and len(frames) % 3 == 0:
                 try:
                     if select.select([sys.stdin], [], [], 0)[0]:
-                        sys.stdin.readline(); break
+                        sys.stdin.readline(); ep.reason = "enter"; break
                 except Exception: pass
     finally:
         proc.terminate()
         try: _, err = proc.communicate(timeout=3)
         except Exception:
             proc.kill(); _, err = proc.communicate()
+        _SPOKE["until"] = max(_SPOKE.get("until", 0.0), time.time() + 1.5)   # macOS keeps reporting the mic as running briefly
     if not frames:
         raise RuntimeError(_mic_error(err.decode("utf-8", "replace") if isinstance(err, bytes) else err))
-    if not heard_speech:
+    if ep.reason in ("no speech", "end of speech") and ep.calib:
+        _AMBIENT["noise"] = ep.noise if not _AMBIENT.get("noise") else 0.7 * _AMBIENT["noise"] + 0.3 * ep.noise
+    _LAST_REC.update(secs=round(time.time() - t0, 1), reason=ep.reason or "stopped",
+                     speech=round(ep.voiced_frames * _FRAME_MS / 1000, 1))
+    if not ep.started:
         return False
+    if not quiet and ep.reason == "max length":
+        print(f"   (stopped at the {max_seconds:g}s limit)")
     with wave.open(str(out), "wb") as wf:
-        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000); wf.writeframes(b"".join(frames))
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000); wf.writeframes(b"".join(ep.trim(frames)))
     return True
 
 
@@ -545,9 +708,17 @@ def _ensure_mic_busy_bin():
     return exe if r.returncode == 0 and exe.is_file() else None
 
 
+_SPOKE = {"until": 0.0}
+
+
 def is_mic_busy_by_other():
-    """Return True if another process/app (e.g. Zoom/Teams/another Alf) currently holds the microphone."""
-    if _CAPTURING or is_speaking():
+    """Return True if another process/app (e.g. Zoom/Teams/another Alf) currently holds the microphone.
+    Alf's own speech is not "another app": while it talks (and for a moment after) the check is skipped, because with a
+    headset (AirPods etc.) playing audio makes macOS report the headset's microphone as running."""
+    if is_speaking():
+        _SPOKE["until"] = time.time() + 1.5
+        return False
+    if _CAPTURING:
         return True
     if fcntl is not None:
         lock_file = settings.global_dir() / "mic.lock"
@@ -561,7 +732,7 @@ def is_mic_busy_by_other():
                     return True
         except Exception:
             pass
-    if sys.platform == "darwin" and shutil.which("swiftc"):
+    if sys.platform == "darwin" and shutil.which("swiftc") and time.time() > _SPOKE["until"]:
         try:
             exe = _ensure_mic_busy_bin()
             if exe:
@@ -600,9 +771,59 @@ def mic_lock(blocking=True):
         _MIC_THREAD_LOCK.release()
 
 
-def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=10, stdin_stop=True, stop_event=None):
+def is_hallucination(text):
+    """Whisper output that is not real speech: empty, filler, looping phrases, or text that is mostly repetition."""
+    t = " ".join(str(text or "").split()).strip()
+    low = t.lower()
+    if not t or low in _SILENCE_HALLUCINATIONS or not re.search(r"\w", t) or _CREDIT_HALLUCINATION.search(t): return True
+    words = re.findall(r"\w+", low)
+    if len(words) >= 8:
+        grams = [" ".join(words[i:i + 3]) for i in range(len(words) - 2)]
+        if grams and max(grams.count(g) for g in set(grams)) >= 3: return True          # "the old body that is new" x20
+        if len(t) > 40 and len(t) / max(len(zlib.compress(t.encode("utf-8"))), 1) > 2.4: return True
+    return False
+
+
+CFG.setdefault("stt_retry_logprob", -0.4)   # below this confidence, try your other languages and keep the most confident
+CFG.setdefault("stt_min_logprob", -1.0)     # below this, Whisper is guessing: treat as background sound
+
+
+def _transcribe_best(out, language, hint, languages, accept):
+    """Transcribe, and when Whisper is unsure which of your languages you spoke, decide by its own confidence.
+    Short clips with an accent are often decoded in the wrong language: Persian 'کروم رو باز کن' comes out as English
+    'Chrome Robosco' with low confidence. Then every language you speak is tried and the most confident accepted text wins.
+    Returns (text, language, accepted)."""
+    _LAST_STT["logprob"] = None
+    text = transcribe_file(out, language, hint)
+    lang, lp = _LAST_STT.get("language", ""), _LAST_STT.get("logprob")
+    good = "" if is_hallucination(text) or (languages and not language and not fits_language(text, lang)) else text
+    sure = lp is None or lp >= float(CFG.get("stt_retry_logprob", -0.4))
+    in_langs = language or not languages or lang in languages
+    if good and (accept is None or accept(good)) and in_langs and (sure or len(languages or []) < 2):
+        return good, lang, True
+    if language or not languages:
+        return good, lang, accept is None and bool(good)
+    cands = []                                     # (accepted, confidence, text, language)
+    if good: cands.append((accept is None or accept(good), lp if lp is not None else 0.0, good, lang))
+    for alt in languages:
+        if alt == lang and good: continue
+        _LAST_STT["logprob"] = None
+        t = transcribe_file(out, alt, hint)
+        if is_hallucination(t) or not fits_language(t, alt): continue
+        alp = _LAST_STT.get("logprob")
+        cands.append((accept is None or accept(t), alp if alp is not None else 0.0, t, alt))
+    floor = float(CFG.get("stt_min_logprob", -1.0))
+    in_yours = [c for c in cands if c[3] in languages and c[1] >= floor]   # only text in a language you speak, said clearly enough
+    if not in_yours: return "", lang, False
+    best = max(in_yours, key=lambda c: (c[0], c[1]))
+    return best[2], best[3], bool(best[0]) and (accept is not None or bool(best[2]))
+
+
+def listen_with_cues(seconds=0, silence_sec=None, max_seconds=None, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=8, stdin_stop=True, stop_event=None,
+                     hint="", languages=None, accept=None):
     """Record speech from the microphone and return {'text': str, 'tone': str}.
-    By default (seconds=0, auto_stop=False), records until the user presses Enter.
+    auto_stop=True: stops by itself when the speaker pauses (end-of-speech detection; Enter also stops).
+    seconds>0: fixed length.  Otherwise (auto_stop=False) records until the user presses Enter.
     """
     out = Path(tempfile.gettempdir()) / "agent_listen.wav"
     need("ffmpeg")
@@ -626,19 +847,40 @@ def listen_with_cues(seconds=0, silence_sec=1.6, max_seconds=25, language="", au
     ok, stats = _prepare_audio_for_stt(out)
     if not ok:
         return {"text": "", "tone": ""}
-    text = transcribe_file(out, language or CFG.get("stt_lang") or os.getenv("STT_LANG", ""))
-    low = text.strip().lower()
-    if low in _SILENCE_HALLUCINATIONS and (stats["peak"] < 600 or stats["active_pct"] < 8):
-        return {"text": "", "tone": ""}
-    return {"text": text, "tone": stats["tone"] if text else ""}
+    lang = language or CFG.get("stt_lang") or os.getenv("STT_LANG", "")
+    t_stt = time.time(); _LAST_STT["passes"] = 0
+    text, detected, ok = _transcribe_best(out, lang, hint, [x for x in (languages or []) if x], accept)
+    _LAST_REC.update(stt=round(time.time() - t_stt, 1), passes=_LAST_STT.get("passes", 0))
+    if not text or (languages and not lang and detected not in languages):
+        return {"text": "", "tone": "", "ignored": "background sound (no clear speech)"}
+    if accept is not None and not ok: return {"text": text, "tone": "", "language": detected, "ignored": "no wake word"}
+    return {"text": text, "tone": stats["tone"], "language": detected}
 
 
-def listen(seconds=0, silence_sec=1.5, max_seconds=25, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=10, stdin_stop=True, stop_event=None):
+def listen(seconds=0, silence_sec=None, max_seconds=None, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=8, stdin_stop=True, stop_event=None):
     return listen_with_cues(seconds=seconds, silence_sec=silence_sec, max_seconds=max_seconds, language=language, auto_stop=auto_stop, on_recorded=on_recorded, quiet=quiet, start_timeout_sec=start_timeout_sec, stdin_stop=stdin_stop, stop_event=stop_event)["text"]
 
 
 _SPEAK_LOCK = threading.Lock()
 _SPEAK_PROC = None
+SPEECH_STARTED = threading.Event()   # set whenever Alf starts talking: a listen that is running must drop what it recorded
+_SPOKEN = []                         # (time, words) of recent speech, to recognise Alf's own voice coming back through the mic
+
+
+def _words(text):
+    return re.findall(r"[\w\u0600-\u06ff]+", str(text or "").lower())
+
+
+def is_own_echo(text, window=90.0):
+    """True if the transcript is mostly words Alf itself said in the last `window` seconds."""
+    heard = _words(text)
+    if len(heard) < 2: return False
+    now = time.time()
+    for t, said in list(_SPOKEN):
+        if now - t > window: continue
+        hits = sum(1 for w in heard if w in said)
+        if hits / len(heard) >= 0.7: return True
+    return False
 
 
 def is_speaking():
@@ -681,29 +923,22 @@ def wait_speaking():
         proc.wait()
 
 
-def _audio_player_cmd(wav_path):
-    if shutil.which("afplay"): return ["afplay", str(wav_path)]
-    if shutil.which("ffplay"): return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", str(wav_path)]
-    if shutil.which("aplay"): return ["aplay", "-q", str(wav_path)]
-    return None
-
-
-def speak(text, wait=False, voice="", rate=0):
+def speak(text, wait=False, voice="", rate=0, max_chars=None):
+    """Say text aloud with the most natural engine available (see alf/tts.py); stops anything already speaking."""
     global _SPEAK_PROC  # pylint: disable=global-statement
-    clean = clean_for_speech(text)
+    clean = tts.for_ear(clean_for_speech(text), max_chars=max_chars)[:4000]
     if not clean: return
     stop_speaking()
-    v = str(voice or CFG.get("voice") or "").strip()
-    r = int(rate or CFG.get("speech_rate") or 0)
-    cmd = None
-    if shutil.which("say"):
-        cmd = ["say", *(["-v", v] if v else []), *(["-r", str(r)] if r > 0 else []), clean[:4000]]
-    elif shutil.which("piper") and os.getenv("PIPER_MODEL"):
-        wav = Path(tempfile.gettempdir()) / "alf_speak.wav"
-        synth(clean[:4000], wav, v)
-        cmd = _audio_player_cmd(wav)
-    if not cmd: return
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    saved = {k: CFG.get(k) for k in ("voice", "speech_rate")}
+    if voice: CFG["voice"] = voice
+    if rate: CFG["speech_rate"] = rate
+    try: proc = tts.start(clean)
+    except Exception: proc = None
+    finally: CFG.update(saved)
+    if proc is None: return
+    _SPOKEN.append((time.time(), set(_words(clean))))
+    del _SPOKEN[:-8]
+    SPEECH_STARTED.set()
     with _SPEAK_LOCK:
         _SPEAK_PROC = proc
     if wait:
@@ -717,7 +952,7 @@ def speak(text, wait=False, voice="", rate=0):
       language=("string", "Optional language code such as en or fa", False))
 def listen_voice(seconds=0, language=""):
     try:
-        res = listen_with_cues(seconds=int(seconds or 0), language=language)
+        res = listen_with_cues(seconds=int(seconds or 0), language=language, auto_stop=True)   # the tool never waits for Enter
         if not res["text"]: return "(no speech detected)"
         return f"{res['text']}\n[voice tone: {res['tone']}]" if res["tone"] else res["text"]
     except MissingDependency:
@@ -731,9 +966,9 @@ def listen_voice(seconds=0, language=""):
       voice=("string", "Optional voice name", False))
 def speak_aloud(text, voice=""):
     try:
-        if not (shutil.which("say") or (shutil.which("piper") and os.getenv("PIPER_MODEL"))):
-            return "ERROR: no TTS engine found (macOS 'say' or 'piper' with PIPER_MODEL required)"
-        speak(text, wait=True, voice=voice)
+        if tts.engine_for(text)[0] is None:
+            return "ERROR: no TTS engine found (run /tts install, or use macOS 'say' or piper with PIPER_MODEL)"
+        speak(text, wait=True, voice=voice, max_chars=0)
         return "spoke aloud"
     except Exception as e:
         return f"ERROR: {e}"

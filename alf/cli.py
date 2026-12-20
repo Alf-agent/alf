@@ -15,15 +15,20 @@ from .cognition import _cog_command, ui_ack, ui_answer, ui_banner, ui_error, ui_
 from .core import set_root, CFG, ROOT, client
 from .deps import DEPS, PENDING, have, install_hint, install_package, stt_key
 from .fs import _ui_command
+from . import lang, tts
 from .media import default_mic, ensure_stt_ready, has_stt, list_mics, listen_with_cues, speak, stop_speaking, wait_speaking
 from .preflight import preflight
-from . import reasoning, service, settings
-from .reasoning import think_act_reflect
+from . import reasoning, service, settings, tasks
 from .runner import delegate
 from .ui import splash
 from .settings import handle_command as _settings_command, use_model_cli as _settings_use
 
-for _m in ['deps', 'fs', 'web', 'docs', 'media', 'camera', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'vault', 'plugins', 'connectors', 'rules', 'service', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
+def think_act_reflect(_agent, msgs, line):
+    """Run a typed request in its own new task session (alf.session replaces this with its task queue)."""
+    content = msgs.pop()["content"] if msgs and msgs[-1].get("role") == "user" else line
+    return tasks.run(content, line)
+
+for _m in ['deps', 'fs', 'web', 'docs', 'tts', 'media', 'lang', 'camera', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'vault', 'plugins', 'connectors', 'rules', 'browser', 'system', 'codebase', 'service', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
 
 def doctor():
     r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True, check=False)
@@ -57,13 +62,23 @@ def doctor():
         print("llm endpoint ERROR:", e)
 
 
-HELP = """commands:
+HELP = """talking to Alf:
+  just type (or say) what you want, in English or Persian - e.g. 'open chrome', 'what does service.py do?', 'ساعت چنده؟'
+  Alf answers in the language you used; 'speak Persian' / 'فارسی صحبت کن' / 'answer in English' switches for later replies too
+  voice service (alf --service): silent until called - say 'Alf, <request>' / 'Alfi, <request>' (or 'الف، ...' / 'آلفی، ...');
+  just the name -> it says 'Yes?' and waits; 'Alf, stop service' stops it. /voice = a conversation without the wake word
+
+commands:
   <text>            task for the orchestrator (it picks the right sub-agents)
-  @name <text>      talk to one sub-agent: @coder @tester @reviewer @researcher @writer @designer @downloader
+  @name <text>      talk to one sub-agent: @coder @tester @reviewer @researcher @writer @designer @downloader @architect
+  open chrome       open a browser by name (chrome, firefox, safari, edge, brave...); also 'open firefox and go to github.com',
+                    'open chrome and start sending mail [to a@b.com] [about ...]' - in the CLI and with the voice service
+  /browser [name] [url]  list installed browsers / open one       /code [--deep] [question]  project map / explain the code with the current model
   /tools            show which tools each agent has
   /install [name]   install missing dependencies (asks approval for each); no name = everything that was reported missing
   /speak            toggle reading replies aloud
-  /voice [--cam] [--once] [--auto] [sec]  voice conversation (press Enter to finish speaking; Ctrl+C or say 'stop' to exit)
+  /tts [install [en|fa]|voices|voice <name>|test]  voices: /tts install adds natural local English (Kokoro) and Persian (Piper) voices
+  /voice [--cam] [--once] [--manual] [sec]  voice conversation: it stops listening when you pause (Enter also stops; --manual = only Enter); Ctrl+C or say 'stop' to exit
   /service [status|start|stop|install|uninstall]  always-on wake-word ('alf'/'alfi') voice & camera service
   /camera [prompt]  capture a camera frame and describe or act on it (alias: /see)
   /rules [show|init|sample|sync]  constraints, rules, and daily platforms/emails config
@@ -71,7 +86,8 @@ HELP = """commands:
   /model            list models; /model <name> switches (a new model asks for URL and token);  /model add|token|default|remove
   /settings         show settings; /settings set <key> <value> [--workspace]   (files: ~/.alf/settings.json, <workspace>/.alf/settings.json)
   /yes              toggle auto-approve (shell commands, deletes)
-  /reset            clear orchestrator memory      /doctor   check dependencies
+  /tasks [id]       every request runs in its own task session; list them or show one
+  /reset            drop all task sessions         /doctor   check dependencies
   /rtl auto|native|shape|off   Persian/Arabic display mode      /clear   clear screen
   /memory           show memory (working, episodic, semantic, skills); /memory add <fact> | forget <id> | clear <kind>
   /skills           list skills;  /skill new|add|show|delete|on|off <name>   (agent-made skills need your approval)
@@ -87,7 +103,7 @@ def _handle_primary_command(line, msgs):
     if line == "/help": print(HELP); return msgs, True
     if line == "/splash": splash(); return msgs, True
     if line == "/doctor": doctor(); return msgs, True
-    if line == "/reset": print("memory cleared"); return msgs[:1], True
+    if line == "/reset": tasks.clear(); print("task sessions cleared"); return msgs[:1], True
     return msgs, False
 
 
@@ -183,7 +199,6 @@ def _camera_command(line, msgs):
     _, _, prompt = line.partition(" ")
     prompt = prompt.strip()
     sess = sys.modules.get(__package__ + ".session")
-    target_msgs = sess.HISTORY if sess else msgs
     ui_ack()
     obs = _capture_camera_note(prompt)
     print("  ✓ Camera received — processing your request and visual emotion...")
@@ -191,21 +206,21 @@ def _camera_command(line, msgs):
     task = _build_multimodal_prompt(user_req, cam_obs=obs)
     if sess and (sess.STATE.get("job") is not None or not sess._Q.empty()):  # pylint: disable=protected-access
         return _run_task(task, msgs)
-    reply = _run_sync_task(task, target_msgs, raw_prompt=user_req)
+    reply = _run_sync_task(task, msgs, raw_prompt=user_req)
     wait_speaking()
     ui_answer(reply)
     _confirm_responded(speak_reply=True, reply=reply)
     return msgs
 
 
-def _run_sync_task(task, msgs, raw_prompt=None):
+def _run_sync_task(task, _msgs=None, raw_prompt=None):
+    """Run one request now, in its own new task session (voice, camera): it never sees or continues an earlier task."""
     note = preflight(raw_prompt if raw_prompt is not None else task)
     if note is None: return "cancelled"
-    msgs.append({"role": "user", "content": task + note})
-    return reasoning.think_act_reflect(ORCH, msgs, raw_prompt or task)
+    return tasks.run(task + note, raw_prompt or task)
 
 
-def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
+def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=True, once=False):
     sess = sys.modules.get(__package__ + ".session")
     if sess and (sess.STATE.get("job") is not None or not sess._Q.empty()):  # pylint: disable=protected-access
         ui_warn("wait for running/queued tasks to finish before starting /voice")
@@ -221,13 +236,14 @@ def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
             return
     try:
         ensure_stt_ready()
+        tts.preload()
     except Exception as e:
         ui_warn(str(e))
         return
-    target_msgs = sess.HISTORY if sess else msgs
     prev_speak = CFG["speak"]
     CFG["speak"] = True
-    print(f"🎙️  voice mode ON{' (+camera)' if use_cam else ''} — say 'stop' or press Ctrl+C to exit")
+    print(f"🎙️  voice mode ON{' (+camera)' if use_cam else ''} — " + ("I stop listening when you pause" if auto_stop else "press Enter when you finish speaking")
+          + "; say 'stop' or press Ctrl+C to exit")
     prompt_cue = "Hi, I am watching the camera and started listening." if use_cam else "Hi, I started listening."
 
     def _on_recorded():
@@ -239,7 +255,7 @@ def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
             print(f"🔊 {prompt_cue}")
             speak(prompt_cue, wait=True)
             try:
-                heard_info = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded)
+                heard_info = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded, start_timeout_sec=12, languages=lang.stt_languages())
             except KeyboardInterrupt:
                 print()
                 break
@@ -274,7 +290,7 @@ def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
                 if not use_cam and service.is_bare_camera_open(heard):
                     print("📷 Opening camera — I can see you. Speak your order now.")
                     speak("Camera is open and I can see you. Speak your order now.", wait=True)
-                    follow = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded)
+                    follow = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded, languages=lang.stt_languages())
                     if follow.get("text"):
                         heard = follow["text"]
                         tone = follow.get("tone", "") or tone
@@ -284,7 +300,7 @@ def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
                     ui_warn(f"camera skipped: {e}")
             task = _build_multimodal_prompt(heard, cam_obs=obs, voice_tone=tone)
             ui_ack()
-            reply = _run_sync_task(task, target_msgs, raw_prompt=heard)
+            reply = _run_sync_task(task, msgs, raw_prompt=heard)
             wait_speaking()
             ui_answer(reply)
             _confirm_responded(speak_reply=True, reply=reply, force_speak=True)
@@ -300,7 +316,7 @@ def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=False, once=False):
 def _voice_command(line, msgs):
     parts = line.split()[1:]
     use_cam = "--cam" in parts or "--camera" in parts
-    auto_stop = "--auto" in parts
+    auto_stop = "--manual" not in parts      # default: end-of-speech detection; --manual = press Enter to finish
     once = "--once" in parts
     sec_vals = [int(p) for p in parts if p.isdigit()]
     _voice_loop(msgs, use_cam=use_cam, seconds=sec_vals[0] if sec_vals else 0, auto_stop=auto_stop, once=once)
@@ -329,6 +345,12 @@ def repl(start_voice=False, voice_cam=False):
     except Exception: pass
 
 
+def _fit_context():
+    from . import ollama_ctx  # pylint: disable=import-outside-toplevel
+    msg = ollama_ctx.ensure()
+    if msg: print("  " + msg)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Local multi-agent assistant")
     ap.add_argument("task", nargs="*", help="one-shot task (omit for interactive mode)")
@@ -343,6 +365,7 @@ def main():
     set_root(Path(a.workspace).expanduser().resolve()); ROOT.mkdir(parents=True, exist_ok=True); CFG["yes"] = a.yes
     if a.speak: CFG["speak"] = True
     if a.model: _settings_use(a.model)
+    _fit_context()
     if a.service:
         service.run_service(use_cam=a.camera, foreground=True)
         return
@@ -351,7 +374,7 @@ def main():
         _t = _build_multimodal_prompt(_raw, cam_obs=_capture_camera_note(_raw)) if a.camera else _raw
         _n = preflight(_raw)
         if _n is None: sys.exit("cancelled")
-        reply = reasoning.think_act_reflect(ORCH, [{"role": "system", "content": ORCH.system}, {"role": "user", "content": _t + _n}], _raw)
+        reply = tasks.run(_t + _n, _raw)
         print(reply)
         if a.camera:
             _confirm_responded(speak_reply=True, reply=reply)

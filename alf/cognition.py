@@ -140,8 +140,9 @@ def _show_memory():
     print("/memory add <fact> | forget <id> | clear semantic|episodic|working|all     /skills   /cog on|off")
 
 
-_MEM_NOTE = (" Memory: your task may include a 'MEMORY CONTEXT' and a 'PLAN' section; use them. Use recall to look up earlier work or preferences, "
-             "and use_skill to load a saved skill before doing a task it covers.")
+_MEM_NOTE = (" Memory: your task may include a 'MEMORY CONTEXT' and a 'PLAN' section; use them. The skills listed there are the ONLY skills for this task: "
+             "follow them, never combine them with other saved skills, and load another one with use_skill only when the request clearly needs it. "
+             "Use recall only when the request explicitly refers to earlier work or preferences; never mix results of earlier tasks into this one.")
 
 for _a in AGENTS.values(): _a.tools = list(_a.tools) + ["recall", "use_skill", "list_skills"]; _a.system += _MEM_NOTE
 
@@ -184,7 +185,8 @@ _SLASH_COMMANDS = {
     "/tools": "show available tools per agent",
     "/install": "install missing dependencies",
     "/speak": "toggle reading replies aloud",
-    "/voice": "voice conversation (--cam, --once, --auto)",
+    "/tts": "voice engine: install a natural voice, list/choose voices, test",
+    "/voice": "voice conversation (--cam, --once, --manual)",
     "/service": "always-on wake-word voice service",
     "/camera": "capture camera frame and analyze it",
     "/see": "alias for /camera",
@@ -193,7 +195,7 @@ _SLASH_COMMANDS = {
     "/model": "list or switch AI models",
     "/settings": "view or change configuration",
     "/yes": "toggle auto-approve mode",
-    "/reset": "clear orchestrator context",
+    "/reset": "drop all task sessions",
     "/rtl": "Persian/Arabic display mode",
     "/clear": "clear terminal screen",
     "/memory": "inspect and manage memory",
@@ -204,6 +206,9 @@ _SLASH_COMMANDS = {
     "/plugins": "manage Alf plugins",
     "/mcp": "manage external MCP tool servers",
     "/vault": "manage stored secrets",
+    "/tasks": "list task sessions; /tasks <id> shows one",
+    "/browser": "list browsers or open one: /browser chrome [url]",
+    "/code": "project map, or /code <question> to explain the code",
     "/cancel": "cancel running or queued tasks",
     "/queue": "view task queue status",
     "/keys": "show key bindings",

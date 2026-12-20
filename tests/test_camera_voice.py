@@ -267,7 +267,7 @@ class CameraVoiceTest(unittest.TestCase):
              mock.patch.object(self.media, "_record_until_enter", side_effect=lambda out, *_a, **_kw: Path(out).write_bytes(wav_path.read_bytes()) or True), \
              mock.patch.object(self.media, "transcribe_file", return_value="You"):
             res = self.media.listen_with_cues(seconds=0)
-        self.assertEqual(res, {"text": "", "tone": ""})
+        self.assertEqual((res["text"], res["tone"]), ("", ""))
 
     def test_default_mic_skips_virtual_loopback(self):
         sample_stderr = (
