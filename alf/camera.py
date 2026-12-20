@@ -15,7 +15,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from . import models, settings
+from . import core, models, settings
 from .core import CFG, ROOT, client, confirm, safe, tool
 from .deps import MissingDependency, need
 
@@ -148,17 +148,7 @@ if let err = delegate.errMsg { fputs("Photo capture error: \(err)\n", stderr); e
 
 
 def _ensure_macos_cam_bin():
-    bin_dir = settings.global_dir() / "bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(_MACOS_CAM_SWIFT.encode("utf-8")).hexdigest()[:12]
-    src = bin_dir / "alf_cam.swift"
-    exe = bin_dir / f"alf_cam_{digest}"
-    if exe.is_file(): return exe
-    src.write_text(_MACOS_CAM_SWIFT, encoding="utf-8")
-    r = subprocess.run(["swiftc", "-O", str(src), "-o", str(exe)], capture_output=True, text=True, timeout=60, check=False)
-    if r.returncode != 0 or not exe.is_file():
-        raise RuntimeError(f"failed to build macOS camera helper: {(r.stderr or '')[-300:]}")
-    return exe
+    return core.build_swift_helper(_MACOS_CAM_SWIFT, "alf_cam", settings.global_dir() / "bin")
 
 
 def _capture_macos_native(out, dev):
@@ -202,7 +192,7 @@ def _capture_ffmpeg(out, dev):
             ["ffmpeg", "-y", "-loglevel", "error", "-f", "avfoundation", "-i", idx, *tail],
         ]
     elif sys.platform.startswith("linux"):
-        src = dev if str(dev).startswith("/dev/") else f"/dev/video{dev}"
+        src = dev if re.fullmatch(r"/dev/video\d+", str(dev)) else f"/dev/video{int(dev) if str(dev).isdigit() else 0}"   # only camera devices
         attempts = [["ffmpeg", "-y", "-loglevel", "error", "-f", "v4l2", "-i", src, *tail]]
     else:
         src = dev if str(dev).startswith("video=") else f"video={dev}"

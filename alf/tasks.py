@@ -41,7 +41,7 @@ def new(request, sid=None):
         SESSIONS[s.id] = s
         keep = max(int(CFG.get("max_sessions", 20) or 20), 1)
         for old in list(SESSIONS)[:-keep]:
-            if old != s.id: SESSIONS.pop(old, None)
+            if old not in (s.id, SHARED_ID): SESSIONS.pop(old, None)      # the shared conversation is never evicted
         return s
 
 

@@ -39,7 +39,8 @@ def make_dir(path):
 def copy_path(src, dst):
     s, d = safe(src), safe(dst)
     d.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(s, d, dirs_exist_ok=True) if s.is_dir() else shutil.copy2(s, d)
+    # symlinks are copied as links, not followed: a link inside the folder must not pull in ~/.ssh or other outside files
+    shutil.copytree(s, d, dirs_exist_ok=True, symlinks=True) if s.is_dir() else shutil.copy2(s, d, follow_symlinks=False)
     return f"copied {src} -> {dst}"
 
 

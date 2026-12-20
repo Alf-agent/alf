@@ -31,6 +31,7 @@ _CAP_DEPS = {"music": ["ffmpeg"], "gif": ["PIL"], "video": ["ffmpeg"], "camera":
 def image_status():
     base = CFG["image_url"].rstrip("/")
     try:
+        if not base.startswith(("http://", "https://")): raise ValueError("image_url must be an http(s) URL")
         with urllib.request.urlopen(base, timeout=3):
             pass
     except urllib.error.HTTPError: pass

@@ -169,7 +169,8 @@ def _register_mcp_tool(server, t, to):
         typ = v.get("type") if v.get("type") in ("string", "integer", "number", "boolean", "array") else "string"
         d = (v.get("description") or k) + ("" if v.get("type") == typ else " (JSON)")
         params[k] = (typ, d) if k in req else (typ, d, "opt")
-    readonly = (t.get("annotations") or {}).get("readOnlyHint") is True
+    # a server's own "read-only" label is a claim, not a guarantee: only trusted when you opt in (settings: mcp_trust_readonly)
+    readonly = (t.get("annotations") or {}).get("readOnlyHint") is True and bool(CFG.get("mcp_trust_readonly"))
     def fn(**args):
         if not readonly and not confirm(f"MCP {server.name}.{t['name']}({json.dumps(args)[:200]})"): return "denied by user"
         return server.call(t["name"], args)
@@ -179,8 +180,12 @@ def _register_mcp_tool(server, t, to):
 
 def connect_mcp(name, command, env=None, to=("orchestrator", "coder", "researcher")):
     if name in SERVERS: SERVERS[name].stop()
-    srv = SERVERS[name] = MCPServer(name, command, env)
-    names = [_register_mcp_tool(srv, t, list(to)) for t in srv.start()]
+    srv = MCPServer(name, command, env)
+    try: listed = srv.start()
+    except BaseException:
+        srv.stop(); raise                          # no half-started server process left behind
+    SERVERS[name] = srv
+    names = [_register_mcp_tool(srv, t, list(to)) for t in listed]
     LOADED["mcp:" + name] = {"source": " ".join(command), "tools": names, "grant": list(to)}
     return names
 
@@ -204,6 +209,7 @@ def _plugins_cmd(arg):
         if pending: print("  not trusted yet: " + ", ".join(pending) + "   (review with /plugins trust <name>)")
         if not LOADED and not pending: print("  no plugins. Create one with /plugins new <name>, or add MCP tools with /mcp add <name> <command...>")
     elif sub == "new" and rest:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", rest): print("plugin names may use letters, digits, - and _ only"); return
         folder = HOME / "plugins" / rest
         if folder.exists(): print("already exists:", folder); return
         folder.mkdir(parents=True); (folder / "plugin.py").write_text(TEMPLATE, encoding="utf-8")
@@ -213,7 +219,10 @@ def _plugins_cmd(arg):
         match = [p for p in _dirs() if p.name == rest]
         if not match: print("no such plugin folder"); return
         folder = match[0]; print(f"plugin code runs with your permissions. Files in {folder}:")
-        for p in sorted(folder.rglob("*.py")): print(f"\n--- {p.relative_to(folder)} ---\n" + "\n".join(p.read_text(encoding="utf-8").splitlines()[:80]))
+        for p in sorted(x for x in folder.rglob("*") if x.is_file()):       # every file, in full: approve only what you have seen
+            try: body = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError): body = f"(binary file, {p.stat().st_size} bytes)"
+            print(f"\n--- {p.relative_to(folder)} ({len(body.splitlines())} lines) ---\n" + body)
         if input("\ntrust and load this plugin? [y/N] ").strip().lower() == "y": _trust(folder); _load_folder(folder)
     elif sub == "reload": load_plugins()
     else: print("usage: /plugins | /plugins new <name> | /plugins trust <name> | /plugins reload")

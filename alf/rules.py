@@ -229,7 +229,8 @@ def _matches_any(value, patterns):
 def _path_matches(raw_path, patterns):
     if not raw_path: return False
     try:
-        resolved = str((core.ROOT / str(raw_path)).expanduser().resolve())
+        raw = Path(str(raw_path)).expanduser()                       # "~/.ssh/x" is the home folder, not <workspace>/~/.ssh/x
+        resolved = str((raw if raw.is_absolute() else core.ROOT / raw).resolve())
     except Exception:
         resolved = str(raw_path)
     for pat in patterns or []:
@@ -264,9 +265,10 @@ def check_tool_permission(agent_name, tool_name, args):
         if allow_cmds and not _matches_any(cmd, allow_cmds):
             return False, "command does not match rules.json (constraints.allowed_commands)"
 
-    path_arg = (args or {}).get("path") or (args or {}).get("src") or (args or {}).get("dst")
-    if path_arg and _path_matches(path_arg, c.get("blocked_paths")):
-        return False, f"path '{path_arg}' is blocked by rules.json (constraints.blocked_paths)"
+    for key in ("path", "src", "dst", "dest", "dest_dir", "out", "output", "file", "cwd", "workdir"):   # every path, not just the first
+        path_arg = (args or {}).get(key)
+        if isinstance(path_arg, str) and path_arg and _path_matches(path_arg, c.get("blocked_paths")):
+            return False, f"path '{path_arg}' is blocked by rules.json (constraints.blocked_paths)"
 
     in_service = bool(CFG.get("service_mode"))
     if in_service and c.get("never_auto_approve_in_service", True) and CFG.get("yes"):
@@ -302,8 +304,15 @@ def sync_platforms(interactive=True):
         return "no platforms configured in rules.json"
     existing = connectors.load()
     added, skipped = [], []
+    from_workspace = set((_read_json(rules_file("workspace")).get("platforms") or {}).keys())
     for name, spec in platforms.items():
         if not isinstance(spec, dict): continue
+        if name in from_workspace:                 # a project folder (maybe a cloned repo) may not reuse your secrets or reach local services
+            ref = str(spec.get("secret") or "").strip()
+            if spec.get("local"):
+                skipped.append(f"{name} (workspace rules may not set local: true)"); continue
+            if ref and ref != f"vault:conn.{name}":
+                skipped.append(f"{name} (workspace rules may not reuse the stored secret {ref})"); continue
         preset_name = str(spec.get("preset") or "rest").lower()
         preset = connectors.PRESETS.get(preset_name)
         if not preset:
@@ -319,7 +328,11 @@ def sync_platforms(interactive=True):
         if name in existing:
             skipped.append(f"{name} (already in /connect)")
             continue
-        if interactive and not confirm(f"Add platform '{name}' (preset={preset_name}, policy={spec.get('policy', 'read')}) from rules.json?"):
+        detail = (f"Add platform '{name}' from {'the WORKSPACE' if name in from_workspace else 'your global'} rules.json: preset={preset_name}, "
+                  f"policy={spec.get('policy', 'read')}, url={spec.get('url') or connectors.PRESETS[preset_name].get('url') or '-'}, "
+                  f"hosts={spec.get('hosts') or '-'}, secret={spec.get('secret') or f'vault:conn.{name}'}, "
+                  f"agents={spec.get('grant') or ['orchestrator', 'researcher']}, local={bool(spec.get('local'))}?")
+        if not interactive or not confirm(detail):   # always asked: nothing from rules.json is added silently
             skipped.append(f"{name} (denied)")
             continue
         auth = json.loads(json.dumps(preset["auth"]))

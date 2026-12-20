@@ -1,15 +1,5 @@
-
-import ssl
-def _ssl_context():
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
 """Web, GitHub and archive tools."""
+import ssl
 import ipaddress
 import json
 import os
@@ -20,23 +10,51 @@ import tarfile
 import urllib.parse
 import urllib.request
 import zipfile
+from pathlib import Path
 from .core import safe, tool
 from .deps import need
 
 
+def _ssl_context():
+    """Certificates are ALWAYS verified: certifi's CA bundle when installed, else the system's."""
+    try:
+        import certifi  # pylint: disable=import-outside-toplevel
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 # ---------------------------------------------------------------- web
+def _blocked_ip(ip):
+    ip = ipaddress.ip_address(ip)
+    if getattr(ip, "ipv4_mapped", None): ip = ip.ipv4_mapped
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+
+
 def check_url(url):
     u = urllib.parse.urlparse(url)
     if u.scheme not in ("http", "https") or not u.hostname: raise ValueError("only http(s) URLs allowed")
     for info in socket.getaddrinfo(u.hostname, None):
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local: raise ValueError("private/local addresses are blocked")
+        if _blocked_ip(info[4][0]): raise ValueError("private/local addresses are blocked")
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Every redirect hop is checked like the first URL: a public page cannot bounce the request to localhost or 169.254.x.x."""
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener():
+    return urllib.request.build_opener(_CheckedRedirects(), urllib.request.HTTPSHandler(context=_ssl_context()))
 
 
 def http_get(url, limit=50_000_000, strict=False):
     check_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (local-agent)"})
-    with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as r:
+    with _opener().open(req, timeout=60) as r:
         data = r.read(limit + 1)
         if strict and len(data) > limit: raise ValueError(f"file larger than {limit // 1_000_000} MB limit")
         return data[:limit], r.headers.get("Content-Type", "")
@@ -146,7 +164,8 @@ def github_clone(repo, dest, ref=""):
 @tool("Download one raw file from a GitHub repository.", repo=("string", "owner/name or URL"), file_path=("string", "Path inside the repo"),
       dest=("string", "Destination file path"), ref=("string", "Branch/tag/commit, default HEAD", False))
 def github_download_file(repo, file_path, dest, ref="HEAD"):
-    url = f"https://raw.githubusercontent.com/{parse_repo(repo)}/{ref or 'HEAD'}/{urllib.parse.quote(file_path.lstrip('/'))}"
+    url = (f"https://raw.githubusercontent.com/{parse_repo(repo)}/{urllib.parse.quote(ref or 'HEAD', safe='')}/"
+           f"{urllib.parse.quote(file_path.lstrip('/'))}")
     data, _ = http_get(url, strict=True)
     f = safe(dest); f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(data)
     return f"saved {dest} ({len(data)} bytes)"
@@ -162,7 +181,9 @@ def github_release_download(repo, dest_dir, pattern="", tag=""):
     out = safe(dest_dir); out.mkdir(parents=True, exist_ok=True); done = []
     for a in assets[:5]:
         data, _ = http_get(a["browser_download_url"], limit=500_000_000, strict=True)
-        (out / a["name"]).write_bytes(data); done.append(f"{dest_dir}/{a['name']} ({len(data)} bytes)")
+        fname = Path(str(a["name"])).name
+        if not fname or fname in (".", ".."): continue
+        (out / fname).write_bytes(data); done.append(f"{dest_dir}/{fname} ({len(data)} bytes)")
     return f"release {rel.get('tag_name')}: " + "; ".join(done)
 
 

@@ -102,6 +102,12 @@ def normalize_url(target):
     return "https://www.google.com/search?q=" + urllib.parse.quote_plus(t)
 
 
+def win_cmd_escape(url):
+    """cmd.exe would treat & | < > ^ in a URL as command syntax ("...&calc" runs calc): escape them with ^, and never pass quotes."""
+    u = str(url).replace('"', "%22").replace(" ", "%20")
+    return re.sub(r'([&|<>^()%!])', r"^\1", u)
+
+
 def _spawn(argv):
     subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)  # pylint: disable=consider-using-with
 
@@ -122,7 +128,7 @@ def launch(key, url=""):
         _spawn([exe] + ([url] if url else []))
     else:
         if not b["win"]: raise RuntimeError(f"{b['label']} is not available on Windows")
-        _spawn(["cmd", "/c", "start", "", b["win"]] + ([url] if url else []))
+        _spawn(["cmd", "/c", "start", "", b["win"]] + ([win_cmd_escape(url)] if url else []))
     return b["label"]
 
 

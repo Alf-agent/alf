@@ -47,6 +47,7 @@ def doctor():
     if pips: print("\ninstall all missing Python packages at once:\n  " + " ".join([sys.executable, "-m", "pip", "install", *pips]) + "\n  or inside the agent: /install")
     print("note: STT needs only ONE of mlx-whisper (Apple Silicon) / faster-whisper")
     try:
+        if not str(CFG["image_url"]).startswith(("http://", "https://")): raise ValueError("image_url must be an http(s) URL")
         with urllib.request.urlopen(CFG["image_url"], timeout=3):
             print("image backend: reachable", CFG["image_url"])
     except Exception as e:
@@ -290,7 +291,9 @@ def _voice_loop(msgs, use_cam=False, seconds=0, auto_stop=True, once=False):
                 if not use_cam and service.is_bare_camera_open(heard):
                     print("📷 Opening camera — I can see you. Speak your order now.")
                     speak("Camera is open and I can see you. Speak your order now.", wait=True)
-                    follow = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded, languages=lang.stt_languages())
+                    try: follow = listen_with_cues(seconds=seconds, auto_stop=auto_stop, on_recorded=_on_recorded, languages=lang.stt_languages())
+                    except Exception as e:
+                        ui_warn(f"microphone: {e}"); follow = {}
                     if follow.get("text"):
                         heard = follow["text"]
                         tone = follow.get("tone", "") or tone

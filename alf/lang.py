@@ -25,9 +25,12 @@ def requested(text):
     """'fa' / 'en' when the message asks Alf to switch language, 'auto' for 'any language', else None."""
     t = (text or "").strip().lower()
     if not t: return None
+    # a switch is a short instruction ("Alf, speak Persian", "from now on answer in English"), not a word inside a question
+    # ("what is the answer to this English exercise?" must not change the language for the rest of the session)
+    core_t = re.sub(r"^(?:(?:hey |ok |okay )?(?:alf|alfi|alfie)\b[\s,.!]*|please |from now on,? |now,? |and )+", "", t).strip()
     if re.search(r"\b(reply|answer|talk|speak)\b.*\b(in )?(my|the same|whatever) language\b|\bany language\b", t): return "auto"
     for code, words in (("fa", _FA_WORDS), ("en", _EN_WORDS)):
-        if re.search(rf"\b{_VERB_EN}\b[\w\s,]{{0,25}}?\b(in |to )?{words}", t) or (len(t.split()) <= 4 and re.search(rf"^(only |now )?in {words}\b", t)):
+        if re.search(rf"^(?:please )?{_VERB_EN}\b[\w\s,]{{0,25}}?\b(in |to )?{words}", core_t) or (len(t.split()) <= 4 and re.search(rf"^(only |now )?in {words}\b", t)):
             return code
         if re.search(rf"(به\s*)?{words}\s*{_VERB_FA}", t) or re.search(rf"{_VERB_FA}\S*\s+(به\s*)?{words}", t):
             return code
@@ -75,7 +78,8 @@ def clean_answer(text):
     """Drop reasoning a small model leaked before its answer ('The user needs ... Answer: <answer>')."""
     s = str(text or "")
     m = re.search(r"(?im)^\s*(?:\*\*)?(?:final answer|answer|پاسخ(?: نهایی)?|جواب)(?:\*\*)?\s*[:：](?:\*\*)?\s*", s)
-    if m and m.start() > 0 and s[m.end():].strip(): return s[m.end():].strip()
+    reasoning = r"(?i)\b(the user|user (asks|wants|is asking|said)|i (need|should|will|must)|let me|okay,|we need|thinking|کاربر)\b"
+    if m and m.start() > 0 and s[m.end():].strip() and re.search(reasoning, s[:m.start()]): return s[m.end():].strip()
     return s
 
 

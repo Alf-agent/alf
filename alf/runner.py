@@ -13,6 +13,16 @@ _WHOLE_PAGE = re.compile(r"landing page|website|web ?page|single-?page|dashboard
 _MIN_CHARS = {".html": 4000, ".htm": 4000, ".css": 1200, ".js": 1200}   # only enforced when the task asks for a whole page or site
 EXPECT_BIG = core.ThreadLocalSet()   # per task thread
 
+_WRITERS = {"write_file": "path", "copy_path": "dst", "move_path": "dst", "download_file": "dest", "extract_archive": "dest",
+            "create_document": "path", "github_download_file": "dest", "github_release_download": "dest_dir", "make_video": "path"}
+
+
+def _dest_of(name, args):
+    """Where a writing tool puts its result (write_ok limits every writer, not only write_file)."""
+    key = _WRITERS.get(name)
+    return str(args.get(key, "")) if key else None
+
+
 def _stub(p):
     """Size of a deliverable that a whole-page task asked for but that is still a stub, else 0."""
     lo = _MIN_CHARS.get(p.suffix.lower())
@@ -97,8 +107,8 @@ def _execute_tool(agent, call, messages, failed, indent):
         ui_tool(indent, agent, name, args)
         if name not in agent.tools:
             result = f"ERROR: tool {name} not allowed for {agent.name}"
-        elif name == "write_file" and agent.write_ok and not agent.write_ok(args.get("path", "")):
-            result = f"ERROR: {agent.name} may only write to: {agent.write_hint or 'its allowed paths'} (got '{args.get('path', '')}'). Use an allowed path."
+        elif agent.write_ok and _dest_of(name, args) is not None and not agent.write_ok(_dest_of(name, args)):
+            result = f"ERROR: {agent.name} may only write to: {agent.write_hint or 'its allowed paths'} (got '{_dest_of(name, args)}'). Use an allowed path."
         elif (name, json.dumps(args, sort_keys=True)) in failed:
             result = "ERROR: this identical call already failed; do not repeat it. Change the arguments or stop and report the problem."
             if _repeats(messages) >= 2:

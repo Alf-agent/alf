@@ -2,10 +2,11 @@
 import os
 import re
 import shlex
+import threading
 from pathlib import Path
 from . import core
 from .agents import ORCH
-from .core import CFG, REG, as_list
+from .core import REG, as_list
 
 def _infer(expected_files):
     """The folder that contains every expected file (inside the workspace, not the workspace root itself)."""
@@ -17,8 +18,11 @@ def _infer(expected_files):
     return str(common) if common != core.ROOT and core.ROOT in common.parents and common.is_dir() else ""
 
 _run = REG["run_command"]["fn"]
+_TL = threading.local()   # the project folder and "last command failed" belong to ONE task: parallel tasks must not share them
+
+
 def run_command(command, cwd=""):
-    wd = cwd or CFG.get("workdir") or ""
+    wd = cwd or getattr(_TL, "workdir", "") or ""
     if wd:
         try: folder = core.safe(wd)
         except Exception as e: return f"ERROR: cwd {wd!r} is outside the workspace ({e})"
@@ -27,7 +31,7 @@ def run_command(command, cwd=""):
     out = str(_run(command))
     m = re.match(r"exit=(-?\d+)", out)
     code = int(m.group(1)) if m else 0
-    CFG["_last_cmd_failed"] = code >= 2 or out.startswith(("ERROR", "timeout", "denied"))
+    _TL.failed = code >= 2 or out.startswith(("ERROR", "timeout", "denied"))
     return ("ERROR: the command failed. " + out) if code != 0 else out
 REG["run_command"]["fn"] = run_command
 REG["run_command"]["params"] = {**REG["run_command"]["params"], "cwd": ("string", "Folder to run in (inside the workspace). Default: the project folder of the current task, else the workspace root", "opt")}
@@ -38,7 +42,7 @@ def _anchor(files, folder):
 
 _delegate = REG["delegate"]["fn"]
 def delegate(agent, task, expected_files=None, workdir=""):
-    previous = CFG.get("workdir", ""); CFG["workdir"] = workdir or _infer(expected_files) or previous; CFG["_last_cmd_failed"] = False
+    previous = getattr(_TL, "workdir", ""); _TL.workdir = workdir or _infer(expected_files) or previous; _TL.failed = False
     try:
         if workdir:
             try:
@@ -48,8 +52,8 @@ def delegate(agent, task, expected_files=None, workdir=""):
                          "Ignore any other project folder that appears in your memory context.")
             except Exception: pass
         out = _delegate(agent, task, expected_files)
-    finally: CFG["workdir"] = previous
-    if CFG.get("_last_cmd_failed") and not str(out).startswith(("FAILED", "MISSING_DEPENDENCY")):
+    finally: _TL.workdir = previous
+    if getattr(_TL, "failed", False) and not str(out).startswith(("FAILED", "MISSING_DEPENDENCY")):
         return "FAILED: the last shell command of this task failed, so the task is not complete. " + str(out)[:400]
     return out
 

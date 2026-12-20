@@ -2,6 +2,8 @@
 import itertools
 import queue
 import re
+import os
+import tempfile
 import subprocess
 import sys
 import threading
@@ -33,6 +35,9 @@ _BARE_CAMERA_OPEN_RE = re.compile(
 )
 
 
+_COMMON_WORDS = {"elf", "الف", "علف"}     # real words too: at the END of a sentence they count as a call only after a comma
+
+
 def _wake_variants(wake_words):
     out = []
     for w in wake_words or ("alf", "alfi"):
@@ -60,8 +65,10 @@ def extract_wake_command(text, wake_words=None):
         rest = re.sub(r"^[,.:;!?،؛؟\s-]+", "", raw[m.end():]).strip()
         return True, rest
     # Also allow wake word at the end of a short address, e.g. "check my email, alfi"
-    tail = rf"(?:,\s*|\s+)({alt})[.!?]*$"
+    tail = rf"(,\s*|\s+)({alt})[.!?]*$"
     m2 = re.search(tail, raw, re.I)
+    if m2 and m2.group(2).lower() in _COMMON_WORDS and "," not in m2.group(1) and "،" not in m2.group(1):
+        m2 = None                                          # "show me the best elf" is not a call; "check my email, elf" is
     if m2:
         before = raw[:m2.start()].strip(" ,.;:!?")
         return True, before
@@ -136,10 +143,13 @@ def _log_heard(text, verdict):
 
 def _capture_camera_with_notice(prompt=""):
     print("  📷 Camera active — I can see you.")
-    img = settings.global_dir() / "last_camera.jpg"
-    camera.capture_frame(img)
-    print(f"  📷 captured frame: {str(img).replace(str(Path.home()), '~', 1)}")
-    return camera.observe_user_camera(img, prompt)
+    fd, name = tempfile.mkstemp(prefix="alf_camera_", suffix=".jpg")   # one frame per request: parallel requests never read each other's photo
+    os.close(fd); img = Path(name)
+    try:
+        camera.capture_frame(img)
+        print("  📷 captured a frame")
+        return camera.observe_user_camera(img, prompt)
+    finally: img.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- parallel requests, one voice, permission by voice
@@ -166,16 +176,32 @@ class _AnyEvent:   # pylint: disable=too-few-public-methods
     def is_set(self): return any(e.is_set() for e in self.events)
 
 
-_YES = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|go ahead|do it|allow|approve|confirm)\b|بله|آره|باشه|انجام بده|اجازه می|مجازی|حتما", re.I)
-_NO = re.compile(r"\b(no|nope|don'?t|cancel|stop|deny|never)\b|^نه|\sنه\b|خیر|نکن|لغو|اجازه نمی", re.I)
+_YES = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|allow it|allowed|approve|approved|confirm|confirmed|please do|"
+                  r"بله|آره|باشه|انجام بده|اجازه می\s?‌?دم|مجازی|حتما|بفرمایید)(?: (?:please|go ahead|do it|alf|alfi|لطفا|انجام بده|بکن|حتما))*$", re.I)
+_NO = re.compile(r"\b(no|nope|not|don'?t|do not|cancel|stop|deny|never|wait|n't)\b|n't\b|^نه|\sنه\b|خیر|نکن|نده|لغو|اجازه نمی|نمی\s?‌?خوام|صبر کن", re.I)
+
+
+def parse_yes_no(text):
+    """True only for a short, clear yes; False for anything with a no / not; None when unclear (= not allowed).
+    'I'm not sure', 'do not allow it', 'not okay' are NOT a yes."""
+    t = re.sub(r"[\s,.!?؟،]+", " ", str(text or "")).strip().lower()
+    if not t: return None
+    if _NO.search(t): return False
+    if len(t.split()) <= 4 and _YES.match(t): return True
+    return None
 
 
 def _voice_confirm(msg):
     """confirm() hook: inside a voice-service task, ask out loud and wait for yes / no (the main loop owns the microphone)."""
-    if not getattr(_TL, "voice", False) or _SERVICE.get("state") == "stopped": return None
+    if not getattr(_TL, "voice", False): return None
+    if _SERVICE.get("state") == "stopped": return False      # nobody can answer any more: not allowed (never fall through to auto-approve)
     item = {"msg": str(msg), "ev": threading.Event(), "ans": False, "fa": getattr(_TL, "fa", False)}
-    _CONFIRMS.put(item); _INTERRUPT.set()
-    item["ev"].wait(120)                                   # no answer = not allowed
+    _CONFIRMS.put(item)
+    if threading.current_thread() is _SERVICE.get("loop_thread"):
+        _serve_confirms(_SERVICE.get("cfg") or {})           # non-parallel mode: this thread owns the microphone, ask right here
+    else:
+        _INTERRUPT.set()
+        item["ev"].wait(120)                               # no answer = not allowed
     return item["ans"]
 
 
@@ -186,18 +212,23 @@ def _serve_confirms(cfg_svc):
     """Ask each pending permission question out loud and listen for the answer (runs in the microphone loop)."""
     while not _CONFIRMS.empty():
         item = _CONFIRMS.get()
-        short = re.sub(r"\s+", " ", item["msg"]).strip()[:180]
+        full = re.sub(r"\s+", " ", item["msg"]).strip()
+        short = full if len(full) <= 180 else full[:170].rsplit(" ", 1)[0] + (" … جزئیات روی صفحه" if item["fa"] else " … full details are on screen")
         q = (f"برای این کار اجازه می‌خواهم: {short}. انجام بدهم؟ بگو بله یا نه." if item["fa"]
              else f"I need your permission: {short}. Should I go ahead? Say yes or no.")
-        print(f"🔐 {q}", flush=True)
+        print(f"🔐 Permission needed — full action:\n   {full}", flush=True)       # the whole action is always on screen
         ans = None
-        for attempt in range(2):
-            _say_aloud(q if attempt == 0 else ("بله یا نه؟" if item["fa"] else "Yes or no?"))
-            heard = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=8, quiet=True, stdin_stop=False,
-                                           languages=_languages(cfg_svc)).get("text", "").strip()
-            _log_heard(heard, "permission answer")
-            if _NO.search(heard): ans = False; break
-            if _YES.search(heard): ans = True; break
+        try:
+            for attempt in range(2):
+                _say_aloud(q if attempt == 0 else ("بله یا نه؟" if item["fa"] else "Yes or no?"))
+                heard = media.listen_with_cues(seconds=0, auto_stop=True, start_timeout_sec=8, quiet=True, stdin_stop=False,
+                                               languages=_languages(cfg_svc)).get("text", "").strip()
+                _log_heard(heard, "permission answer")
+                ans = parse_yes_no(heard)
+                if ans is not None: break
+        except Exception as e:                             # the mic failed: the answer is "no", the service keeps running
+            ui_warn(f"could not hear the answer ({e}); not allowed")
+            ans = False
         item["ans"] = bool(ans)
         print("  " + ("✅ allowed" if ans else "⛔ not allowed" + (" (no clear yes)" if ans is None else "")), flush=True)
         item["ev"].set()
@@ -312,6 +343,7 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
     _SERVICE["state"] = "listening"
     cfg = rules.load_rules()
     svc_cfg = cfg.get("voice_service") or {}
+    _SERVICE["loop_thread"], _SERVICE["cfg"] = threading.current_thread(), svc_cfg
     wake_words = cfg.get("wake_words") or ["alf", "alfi"]
     chunk_secs = max(int(svc_cfg.get("chunk_seconds", 3) or 3), 2)
     avoid_collision = bool(svc_cfg.get("avoid_mic_collision", True))
@@ -360,7 +392,8 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
                 if foreground: print("  ▶ microphone is free again — resuming wake-word listening", flush=True)
                 yielded_msg = False
 
-            _serve_confirms(svc_cfg)                    # a running request is waiting for your yes / no
+            try: _serve_confirms(svc_cfg)               # a running request is waiting for your yes / no
+            except Exception as e: ui_warn(f"permission question failed: {e}")
             while media.is_speaking() and not stop_ev.is_set() and _CONFIRMS.empty():
                 stop_ev.wait(0.2)                       # don't listen while Alf talks: it would hear itself
             in_convo = time.time() < convo_until
@@ -449,7 +482,9 @@ def run_service(stop_event=None, use_cam=False, foreground=True):
             for t in busy: t.join(timeout=60)
         except KeyboardInterrupt:
             pass
-        CFG["service_mode"], CFG["yes"] = prev_mode
+        still = [t for t in busy if t.is_alive()]
+        # a request still running must never inherit auto-approve: keep "always ask" until the process ends
+        CFG["service_mode"], CFG["yes"] = (True, False) if still else prev_mode
         if foreground:
             print("🔴 Alf service stopped.", flush=True)
 

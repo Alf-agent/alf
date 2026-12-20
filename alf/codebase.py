@@ -70,11 +70,14 @@ def _files(root):
         try: entries = sorted(d.iterdir(), key=lambda p: p.name)
         except OSError: continue
         for p in entries:
-            if p.is_dir():
-                if p.name not in SKIP_DIRS and not p.name.endswith(".egg-info") and not p.name.startswith("."): stack.append(p)
-            elif p.suffix.lower() in LANGS and p.stat().st_size < 400_000:
-                out.append(p)
-                if len(out) >= cap: break
+            if p.is_symlink(): continue            # a repo symlink could point at ~/.netrc or loop forever: never followed
+            try:
+                if p.is_dir():
+                    if p.name not in SKIP_DIRS and not p.name.endswith(".egg-info") and not p.name.startswith("."): stack.append(p)
+                elif p.suffix.lower() in LANGS and p.stat().st_size < 400_000:
+                    out.append(p)
+                    if len(out) >= cap: break
+            except OSError: continue
     return sorted(out)
 
 

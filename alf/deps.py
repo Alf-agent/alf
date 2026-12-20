@@ -8,10 +8,11 @@ from .core import tool
 
 # ---------------------------------------------------------------- dependencies
 DEPS = {   # key -> (kind, package name). Only these can ever be installed by the agent.
-    "ddgs": ("pip", "ddgs"), "bs4": ("pip", "beautifulsoup4"), "docx": ("pip", "python-docx"),
-    "reportlab": ("pip", "reportlab"), "openpyxl": ("pip", "openpyxl"), "pptx": ("pip", "python-pptx"),
-    "matplotlib": ("pip", "matplotlib"), "PIL": ("pip", "pillow"), "markdown": ("pip", "markdown"),
-    "mlx_whisper": ("pip", "mlx-whisper"), "faster_whisper": ("pip", "faster-whisper"),
+    # every package is pinned (a compromised new release is never pulled in by /install); versions = the ones in use and tested
+    "ddgs": ("pip", "ddgs==9.16.1"), "bs4": ("pip", "beautifulsoup4==4.15.0"), "docx": ("pip", "python-docx==1.2.0"),
+    "reportlab": ("pip", "reportlab==5.1.3"), "openpyxl": ("pip", "openpyxl==3.1.5"), "pptx": ("pip", "python-pptx==1.0.2"),
+    "matplotlib": ("pip", "matplotlib==3.11.2"), "PIL": ("pip", "pillow==13.0.0"), "markdown": ("pip", "markdown==3.11.4"),
+    "mlx_whisper": ("pip", "mlx-whisper==0.4.3"), "faster_whisper": ("pip", "faster-whisper==1.2.1"),
     # Newer optional packages are pinned to a reviewed version (repo, license, source, how they load data).
     "webrtcvad": ("pip", "webrtcvad-wheels==2.0.14.post1"),   # optional: better end-of-speech detection; MIT, Google WebRTC VAD (C)
     "kokoro_onnx": ("pip", "kokoro-onnx==0.6.1"),            # optional: natural English voice (/tts install en); MIT, no network/pickle

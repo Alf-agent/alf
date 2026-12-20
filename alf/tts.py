@@ -340,18 +340,25 @@ class Playback:
         self._dir = Path(tempfile.mkdtemp(prefix="alf_tts_"))
         threading.Thread(target=self._run, daemon=True, name="alf-tts").start()
 
+    def _put(self, q, item):
+        while not self._stop.is_set():                          # never block forever once playback was stopped
+            try: q.put(item, timeout=0.2); return True
+            except queue.Full: continue
+        return False
+
     def _produce(self, q):
         try:
             for i, piece in enumerate(self._pieces):
                 if self._stop.is_set(): break
-                q.put(self._render(piece, self._dir / f"{i}.wav"))
+                if not self._put(q, self._render(piece, self._dir / f"{i}.wav")): break
         except Exception as e:                                  # a failed piece ends speech; never crash the caller
-            q.put(e)
-        q.put(None)
+            self._put(q, e)
+        self._put(q, None)
 
     def _run(self):
         q = queue.Queue(maxsize=2)
-        threading.Thread(target=self._produce, args=(q,), daemon=True).start()
+        producer = threading.Thread(target=self._produce, args=(q,), daemon=True)
+        producer.start()
         try:
             while not self._stop.is_set():
                 item = q.get()
@@ -363,6 +370,8 @@ class Playback:
                     self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self._proc.wait()
         finally:
+            self._stop.set()                                    # the producer stops at its next step
+            producer.join(timeout=10)                           # ...then its folder can go
             self._done.set()
             shutil.rmtree(self._dir, ignore_errors=True)
 

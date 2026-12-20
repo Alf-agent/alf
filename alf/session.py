@@ -84,8 +84,13 @@ def _worker():
 
 def _remember(job, outcome, out):
     if job.kind != "task": return
-    for r in [r for r in RECENT if r["id"] == job.sid]: RECENT.remove(r)
     sess = tasks.get(job.sid)
+    with _LOCK:
+        for r in [r for r in RECENT if r["id"] == job.sid]: RECENT.remove(r)
+        _remember_add(job, sess, outcome, out)
+
+
+def _remember_add(job, sess, outcome, out):
     RECENT.append({"id": job.sid, "request": sess.request[:200] if sess else job.line.replace("\n", " ").strip()[:200], "outcome": outcome, "summary": str(out).replace("\n", " ").strip()[:160]})
     del RECENT[:-8]
 
@@ -152,8 +157,10 @@ def _ask(real, prompt):
     job = _cur()
     if job is None: return real(prompt)
     ev, box = threading.Event(), {}
-    with _LOCK: STATE["questions"].append((ev, box))
-    _say(f"⏳ task #{job.id} needs your answer. Type it at the prompt and press Enter: {str(prompt).strip()}", "bold yellow")
+    with _LOCK:
+        STATE["questions"].append((ev, box, job.id)); several = len(STATE["questions"]) > 1
+    how = f"start your answer with #{job.id} (several tasks are waiting), e.g. '#{job.id} y'" if several else "type it at the prompt and press Enter"
+    _say(f"⏳ task #{job.id} needs your answer — {how}: {str(prompt).strip()}", "bold yellow")
     while not ev.wait(0.2):
         if job.cancel.is_set(): raise Cancelled()
     return box["a"]
@@ -218,7 +225,17 @@ def _cancel_running_prompt():
 
 
 def _process_prompt_line(line):
-    with _LOCK: pending = STATE["questions"].pop(0) if STATE["questions"] else None
+    with _LOCK:
+        pending, qs = None, STATE["questions"]
+        tagged = re.match(r"^\s*#(\d+)\s*(.*)$", line, re.S)
+        if tagged and any(q[2] == int(tagged.group(1)) for q in qs):      # "#3 y" answers task #3, whatever the order
+            pending = next(q for q in qs if q[2] == int(tagged.group(1))); qs.remove(pending); line = tagged.group(2)
+        elif len(qs) == 1:
+            pending = qs.pop(0)
+        elif len(qs) > 1:                                                  # never guess which task a bare "y" is meant for
+            _say("several tasks are waiting for an answer: " + ", ".join(f"#{q[2]}" for q in qs) + " — start with the task number, e.g. "
+                 f"'#{qs[0][2]} y'", "yellow")
+            return ""
     if pending:
         STATE["attach_key"] = False; pending[1]["a"] = line; pending[0].set()
         return ""

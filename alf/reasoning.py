@@ -5,7 +5,7 @@ import time
 import uuid
 from .cognition import ui_reflect, ui_think
 from .core import CFG, ROOT, client
-from .memory import MEM_DIR, WM, _ask_yes, _build_context, _mem_add, _now, _sem_add, _skill_preview, _skill_save, _skills, _slug, _wm_reset
+from .memory import MEM_DIR, WM, _ask_yes, _build_context, _mem_add, _now, redact_secrets, _sem_add, _skill_preview, _skill_save, _skills, _slug, _wm_reset
 from .cognition import _thinking
 from .runner import loop
 
@@ -79,9 +79,9 @@ def _is_user_fact(f, request=""):
     return bool(_USER_FACT.search(f)) and not _TASK_WORDS.search(f)
 
 def _learn(request, plan, out, r):
-    _mem_add("episodic", {"id": uuid.uuid4().hex[:6], "ts": _now(), "workspace": str(ROOT), "request": request[:400], "plan": plan["steps"] if plan else [],
-                          "outcome": out[:400], "verdict": r["verdict"], "lesson": r["lesson"], "tools": sorted(set(WM.get("tools", [])))[:30],
-                          "files": sorted(set(WM.get("files", [])))[:20], "errors": WM.get("errors", [])[-3:], "secs": round(time.time() - WM.get("t0", time.time()), 1)}, 500)
+    _mem_add("episodic", {"id": uuid.uuid4().hex[:6], "ts": _now(), "workspace": str(ROOT), "request": redact_secrets(request[:400]), "plan": plan["steps"] if plan else [],
+                          "outcome": redact_secrets(out[:400]), "verdict": r["verdict"], "lesson": r["lesson"], "tools": sorted(set(WM.get("tools", [])))[:30],
+                          "files": sorted(set(WM.get("files", [])))[:20], "errors": [redact_secrets(e) for e in WM.get("errors", [])[-3:]], "secs": round(time.time() - WM.get("t0", time.time()), 1)}, 500)
     for f in r["user_facts"]:
         if r["verdict"] == "ok" and _is_user_fact(f, request): print("💾 " + _sem_add(f, "user,auto", "auto"))
     if r["skill"] and CFG.get("auto_skill", True) and r["verdict"] == "ok" and len(set(WM.get("tools", []))) >= 3: _propose_skill(r["skill"])

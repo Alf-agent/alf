@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -37,18 +38,37 @@ def _rank(items, q, key, n, minscore=1):
 def _mem_file(kind):
     MEM_DIR.mkdir(parents=True, exist_ok=True); return MEM_DIR / f"{kind}.jsonl"
 
+_MEM_LOCK = threading.RLock()     # parallel tasks write memory files too: read-modify-write must not interleave
+
+
 def _mem_read(kind):
-    f, out = _mem_file(kind), []
-    if f.exists():
-        for ln in f.read_text(encoding="utf-8").splitlines():
-            try: out.append(json.loads(ln))
-            except Exception: pass
+    f, out, bad = _mem_file(kind), [], 0
+    with _MEM_LOCK:
+        if f.exists():
+            for ln in f.read_text(encoding="utf-8").splitlines():
+                try: out.append(json.loads(ln))
+                except Exception: bad += 1
+    if bad: print(f"⚠ {f.name}: {bad} unreadable line(s) skipped")
     return out
 
 def _mem_write(kind, items):
-    _mem_file(kind).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in items), encoding="utf-8")
+    with _MEM_LOCK:
+        core.write_private(_mem_file(kind), "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in items))   # atomic: a crash never truncates it
 
-def _mem_add(kind, item, cap=500): _mem_write(kind, (_mem_read(kind) + [item])[-cap:])
+def _mem_add(kind, item, cap=500):
+    with _MEM_LOCK: _mem_write(kind, (_mem_read(kind) + [item])[-cap:])
+
+
+def redact_secrets(text):
+    """Episodes keep what was asked and what happened, never keys or passwords that were in it."""
+    t = str(text or "")
+    t = re.sub(r"\b(sk|pk|rk|ghp|gho|ghs|github_pat|xox[abpr]|AKIA|AIza|ya29)[-_A-Za-z0-9]{8,}", "[REDACTED]", t)
+    t = re.sub(r"(?i)\b(api[_ -]?key|password|passwd|secret|token|bearer)\b(\s*(?:is|=|:)?\s*)\S+", r"\1\2[REDACTED]", t)
+    try:
+        from . import vault  # pylint: disable=import-outside-toplevel
+        t = vault.redact(t)
+    except Exception: pass
+    return t
 
 def _ask_yes(msg):
     if not sys.stdin.isatty(): return False
@@ -70,7 +90,26 @@ def _sem_add(fact, tags="", source="user"):
 
 
 # ---- procedural memory = skills (SKILL.md playbooks)
-def _skill_dirs(): return [MEM_DIR / "skills", ROOT / ".agent" / "skills"]
+def _skill_dirs(): return [ROOT / ".agent" / "skills", MEM_DIR / "skills"]     # your own skills last, so they win a name clash
+
+def _skill_digest(path):
+    import hashlib  # pylint: disable=import-outside-toplevel
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _trusted():
+    try: return json.loads((MEM_DIR / "trusted_skills.json").read_text(encoding="utf-8"))
+    except Exception: return {}
+
+
+def trust_skill(path):
+    """Remember that the user reviewed this exact workspace skill (path + content hash). Any later change needs a new review."""
+    t = _trusted(); t[str(path.resolve())] = _skill_digest(path)
+    core.write_private(MEM_DIR / "trusted_skills.json", json.dumps(t, indent=2))
+
+
+def is_workspace_skill(path):
+    return (Path(MEM_DIR) / "skills").resolve() not in Path(path).resolve().parents     # only your own skills folder is trusted
 
 def _slug(n): return re.sub(r"[^a-z0-9_-]+", "-", str(n).lower()).strip("-")[:48]
 
@@ -91,7 +130,11 @@ def _skills():
     for d in _skill_dirs():
         if d.is_dir():
             for f in sorted(d.glob("*/SKILL.md")):
-                try: sk = _skill_parse(f); out[sk["name"]] = sk
+                try:
+                    sk = _skill_parse(f)
+                    if is_workspace_skill(f) and _trusted().get(str(f.resolve())) != _skill_digest(f):
+                        sk["enabled"], sk["untrusted"] = False, True   # a project's (maybe cloned) skill is off until you review it
+                    out[sk["name"]] = sk
                 except Exception: pass
     return out
 
@@ -106,7 +149,7 @@ def _skill_save(name, description, instructions, triggers="", by="user"):
 
 def _skill_preview(slug, description, triggers, instructions):
     print(f"      skill: {slug}\n      when: {description}\n      triggers: {triggers or '-'}")
-    for ln in str(instructions).strip().splitlines()[:12]: print("      | " + ln[:140])
+    for ln in str(instructions).strip().splitlines(): print("      | " + ln)          # the whole body: approve only what you have seen
 
 
 # Memory is only touched when the user means it: a model must not save its own guesses about a task ("User needs to check
@@ -162,13 +205,15 @@ def forget(id):
 @tool("List the saved skills (procedural memory) with their one-line descriptions.")
 def list_skills():
     sk = _skills()
-    return "\n".join(f"- {v['name']}{'' if v['enabled'] else ' (disabled)'}: {v['description']}  [{v['by']}]" for v in sk.values()) or "no skills saved yet"
+    return "\n".join(f"- {v['name']}{' (workspace, not reviewed: /skill on ' + v['name'] + ')' if v.get('untrusted') else '' if v['enabled'] else ' (disabled)'}: "
+                     f"{v['description']}  [{v['by']}]" for v in sk.values()) or "no skills saved yet"
 
 
 @tool("Load the full instructions of one saved skill by name, then follow them.", name=("string", "Skill name from list_skills"))
 def use_skill(name):
     v = _skills().get(_slug(name))
     if not v: return f"ERROR: no skill named {name}. Use list_skills."
+    if v.get("untrusted"): return f"ERROR: skill {v['name']} comes from this project folder and the user has not reviewed it (/skill on {v['name']})."
     sess = _task_session()
     if sess is not None:               # an explicitly loaded skill joins THIS task's skill set (and only this task's)
         if sess.skills is None: sess.skills = select_skills(sess.request)

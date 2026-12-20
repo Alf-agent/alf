@@ -1,4 +1,5 @@
 """Documents, spreadsheets, presentations and charts."""
+import html
 import json
 import re
 from .core import as_list, safe, tool
@@ -28,10 +29,11 @@ def create_document(path, title, content):
         f.write_text(f"# {title}\n\n{content}\n" if ext == ".md" else f"{title}\n\n{content}\n", encoding="utf-8")
     elif ext == ".html":
         try:
-            import markdown; body = markdown.markdown(content)
+            import markdown; body = markdown.markdown(str(content).replace("&", "&amp;").replace("<", "&lt;"))   # no raw HTML / <script> from content
         except ImportError:
-            import html; body = "<pre>" + html.escape(content) + "</pre>"
-        f.write_text(f"<!doctype html><meta charset='utf-8'><title>{title}</title><body><h1>{title}</h1>{body}</body>", encoding="utf-8")
+            body = "<pre>" + html.escape(content) + "</pre>"
+        t = html.escape(str(title))
+        f.write_text(f"<!doctype html><meta charset='utf-8'><title>{t}</title><body><h1>{t}</h1>{body}</body>", encoding="utf-8")
     elif ext == ".docx":
         need("docx"); from docx import Document
         d = Document(); d.add_heading(title, 0)

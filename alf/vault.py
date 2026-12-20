@@ -38,7 +38,7 @@ def _write(d):
     HOME.mkdir(parents=True, exist_ok=True)
     try: os.chmod(HOME, 0o700)
     except OSError: pass
-    tmp = FILE.with_name(FILE.name + ".tmp"); tmp.write_text(json.dumps(d, indent=2), encoding="utf-8"); os.chmod(tmp, 0o600); os.replace(tmp, FILE)
+    core.write_private(FILE, json.dumps(d, indent=2))
 
 def backend(): return "OS keychain (keyring)" if _keyring() else f"file {FILE} (mode 600, not encrypted; pip install keyring to use the OS keychain)"
 
@@ -136,7 +136,7 @@ def known_values():
             v = resolve(e.get("token", ""))
             if v and v != "none": vals.add(v)
     except Exception: pass
-    return {v for v in vals if len(v) >= 8}
+    return {v for v in vals if len(v) >= 4}        # short passwords / PINs too
 
 def remember_transient(value):
     if value: _transient.add(value)
@@ -169,7 +169,8 @@ def protected():
 
 def _inside(p, roots): return any(p == r or r in p.parents for r in roots)
 
-_PATH_ARGS = ("path", "src", "dst", "dest", "audio", "video", "spec_file", "cwd", "file", "images", "audios", "files")
+_PATH_ARGS = ("path", "src", "dst", "dest", "dest_dir", "out", "output", "out_dir", "audio", "video", "spec_file", "cwd", "file", "images",
+              "audios", "files", "workdir", "folder", "dir")
 
 def check_tool_call(name, args):
     roots = protected()
@@ -183,7 +184,8 @@ def check_tool_call(name, args):
     if name == "run_command":
         cmd = str(args.get("command", ""))
         for r in roots:
-            forms = {str(r), str(r).replace(str(Path.home()), "~"), str(r).replace(str(Path.home()), "$HOME")}
+            rel = str(r).replace(str(Path.home()), "").lstrip("/")
+            forms = {str(r), "~/" + rel, "$HOME/" + rel, "${HOME}/" + rel, f"~{Path.home().name}/" + rel}
             if any(f in cmd for f in forms): raise PermissionError("this command touches a protected folder (credentials). It is blocked")
 
 _orig_ui_tool = runner.ui_tool

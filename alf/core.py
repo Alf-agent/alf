@@ -81,6 +81,43 @@ def _aliased(c):
     c.chat.completions.create = call
 
 
+def write_private(path, text):
+    """Write a file only you can read (0600), atomically: a unique temp file created with 0600, then renamed over the target."""
+    import tempfile  # pylint: disable=import-outside-toplevel
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")   # mkstemp creates it 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+
+
+_BUILD_LOCK = threading.Lock()
+
+
+def build_swift_helper(source, stem, bin_dir):
+    """Compile a small Swift helper once. It is built in a private temp folder and moved into place only when complete,
+    so a killed or failed build never leaves a half-written binary that later runs. Returns the path; raises on failure."""
+    import hashlib, shutil, subprocess, tempfile  # pylint: disable=import-outside-toplevel,multiple-imports
+    bin_dir = Path(bin_dir); bin_dir.mkdir(parents=True, exist_ok=True)
+    exe = bin_dir / f"{stem}_{hashlib.sha256(source.encode('utf-8')).hexdigest()[:12]}"
+    with _BUILD_LOCK:
+        if exe.is_file(): return exe
+        tmp = Path(tempfile.mkdtemp(prefix="alf_build_"))
+        try:
+            (tmp / f"{stem}.swift").write_text(source, encoding="utf-8")
+            r = subprocess.run(["swiftc", "-O", str(tmp / f"{stem}.swift"), "-o", str(tmp / "out")], capture_output=True, text=True, timeout=120, check=False)
+            if r.returncode != 0 or not (tmp / "out").is_file(): raise RuntimeError(f"could not build {stem}: {(r.stderr or '')[-300:]}")
+            os.replace(tmp / "out", exe)
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"building {stem} timed out") from e
+        finally: shutil.rmtree(tmp, ignore_errors=True)
+    return exe
+
+
 class _Client:
     """Proxy so every module keeps using `client` while /model can swap the real connection."""
     def __init__(self, base_url, api_key): self.configure(base_url, api_key)
@@ -146,6 +183,8 @@ def confirm(msg):
     # These imports stay lazy to avoid core <-> cognition initialization cycles.
     from .cognition import Panel, Text, UI, _RICH, _emit, ui_input  # pylint: disable=import-outside-toplevel
     if CFG["yes"]: _emit(("  ✓ auto-approved: ", "grey50"), (str(msg), "grey62")); return True
+    from .cognition import plain  # pylint: disable=import-outside-toplevel
+    msg = plain(msg)
     if _RICH: UI.print(Panel(Text(str(msg)), title="Allow?", border_style="yellow", expand=False))
     else: print("      " + str(msg))
     return ui_input("  allow? [y/N] ").strip().lower() == "y"

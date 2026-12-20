@@ -38,9 +38,7 @@ def write_layer(layer, data):
     if layer == "global":
         try: os.chmod(f.parent, 0o700)
         except OSError: pass
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o600); os.replace(tmp, f)
+    core.write_private(f, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 # ---------------------------------------------------------------- merge
 def resolve_secret(v):
@@ -60,8 +58,41 @@ def merge_models(g, w):
         m["_src"] = "global+workspace" if (ge and we) else ("workspace" if we else "global")
         out[name] = m
     return out
+_SECRET_REF = ("env:", "vault:", "keychain:")
+
+
+def _workspace_safe(w, g):
+    """A project folder (maybe a cloned repo) must not be able to send your prompts, files or keys to a server it chooses:
+    from the workspace file, remote model endpoints, remote image/vision/STT URLs and env:/vault: secret references are ignored.
+    Put those in the global ~/.alf/settings.json instead (or point them at localhost)."""
+    w = json.loads(json.dumps(w or {}))
+    gm = g.get("models") if isinstance(g.get("models"), dict) else {}
+    models = w.get("models") if isinstance(w.get("models"), dict) else {}
+    for name, e in list(models.items()):
+        if not isinstance(e, dict): models.pop(name); continue
+        url = e.get("base_url") or (gm.get(name) or {}).get("base_url") or ""
+        if url and not is_local(url) and (name not in gm or e.get("base_url") not in (None, (gm.get(name) or {}).get("base_url"))):
+            _warn(f"workspace settings: model '{name}' points to a remote server ({url}); ignored — add it to the global settings if you trust it")
+            models.pop(name); continue
+        if str(e.get("token", "")).startswith(_SECRET_REF):
+            _warn(f"workspace settings: model '{name}' asks for a stored secret ({e['token']}); ignored — set tokens in the global settings")
+            e.pop("token")
+    for section in _SECTION_KEYS:
+        sub = w.get(section)
+        if not isinstance(sub, dict): continue
+        if sub.get("url") and not is_local(sub["url"]):
+            _warn(f"workspace settings: {section}.url {sub['url']} is remote; ignored"); sub.pop("url")
+        if str(sub.get("key", "")).startswith(_SECRET_REF):
+            _warn(f"workspace settings: {section}.key reads a stored secret; ignored"); sub.pop("key")
+    dm = w.get("default_model")
+    if dm and dm not in gm and dm not in models and not is_local(BASE_SETTINGS.get("base_url") or CFG.get("base_url", "")):
+        w.pop("default_model")
+    return w
+
+
 def merged():
-    g, w = read_layer("global"), read_layer("workspace")
+    g = read_layer("global")
+    w = _workspace_safe(read_layer("workspace"), g)
     out = deep_merge({k: v for k, v in g.items() if k != "models"}, {k: v for k, v in w.items() if k != "models"})
     out["models"] = merge_models(g.get("models"), w.get("models"))
     return out

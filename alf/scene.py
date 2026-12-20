@@ -405,6 +405,7 @@ def _normalize_scene(S):
       size=("string", "[width, height]", "opt"), fps=("string", "frames per second", "opt"), duration=("string", "seconds", "opt"), audio=("string", "audio path (mp4 only)", "opt"))
 def make_scene(path="", spec_file="", spec="", layers="", characters="", size="", fps="", duration="", audio="", **_ignored):
     need("PIL")
+    import tempfile
     import time
     from PIL import Image
     path = path or str(_ignored.get("output") or _ignored.get("file") or _ignored.get("filename") or "")
@@ -467,12 +468,13 @@ def make_scene(path="", spec_file="", spec="", layers="", characters="", size=""
             cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
             if audio: cmd += ["-i", str(safe(audio))]
             cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20"] + (["-c:a", "aac", "-shortest"] if audio else []) + [str(out)]
-            pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-            try:
-                for k in range(n): pr.stdin.write(render(k).tobytes())
-                pr.stdin.close()
-            except BrokenPipeError: pass
-            err = pr.stderr.read().decode("utf-8", "replace"); pr.wait()
+            with tempfile.TemporaryFile() as errf:              # stderr to a file: a chatty ffmpeg can never fill a pipe and deadlock
+                pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf)
+                try:
+                    for k in range(n): pr.stdin.write(render(k).tobytes())
+                    pr.stdin.close()
+                except BrokenPipeError: pass
+                pr.wait(); errf.seek(0); err = errf.read().decode("utf-8", "replace")
             if pr.returncode != 0: return f"ERROR: ffmpeg failed: {err[-600:]}"
     except (ValueError, KeyError, TypeError) as e: return f"ERROR: bad scene spec: {type(e).__name__}: {e}"
     except MissingDependency: raise

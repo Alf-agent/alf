@@ -74,15 +74,22 @@ def _delete_skill(tail, _sub):
     from .memory import MEM_DIR, _ask_yes, _skills, _slug  # pylint: disable=import-outside-toplevel
     skill = _skills().get(_slug(tail))
     if not skill: print("no such skill")
-    elif MEM_DIR not in skill["path"].parents: print("this skill lives in the workspace; delete it by hand: " + str(skill["path"].parent))
+    elif (MEM_DIR / "skills").resolve() not in skill["path"].resolve().parents: print("this skill lives in the workspace; delete it by hand: " + str(skill["path"].parent))
     elif _ask_yes(f"delete skill {skill['name']}?"): shutil.rmtree(skill["path"].parent); print("deleted")
 
 
 def _toggle_skill(tail, sub):
     # This lazy import avoids the memory -> cognition UI dependency cycle.
-    from .memory import _skills, _slug  # pylint: disable=import-outside-toplevel
+    from .memory import _ask_yes, _skills, _slug, is_workspace_skill, trust_skill  # pylint: disable=import-outside-toplevel
     skill = _skills().get(_slug(tail))
     if not skill: print("no such skill")
+    elif is_workspace_skill(skill["path"]):            # a project's skill: review the whole file, then trust exactly this version
+        if sub == "on":
+            print(f"{skill['path']}\n" + skill["path"].read_text(encoding="utf-8"))
+            if _ask_yes(f"trust and enable workspace skill {skill['name']} (exactly this content)?"):
+                trust_skill(skill["path"]); print(f"skill {skill['name']}: on (trusted; any change to the file needs a new review)")
+        else:
+            print("workspace skills stay off unless you trust them; nothing to do")
     else:
         text = re.sub(r"^enabled:.*\n", "", skill["path"].read_text(encoding="utf-8"), flags=re.M)
         skill["path"].write_text(text.replace("\n---\n", f"\nenabled: {'true' if sub == 'on' else 'false'}\n---\n", 1), encoding="utf-8")
@@ -243,7 +250,16 @@ def _vis(t):
     t = str(t)
     return _bidi_display(arabic_reshaper.reshape(t), base_dir="R") if _rtl_mode() == "shape" and _has_rtl(t) else t
 
+_CTRL = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def plain(text):
+    """Terminal escape codes in tool output or web pages (colours, cursor moves, OSC links, window titles) are removed before printing."""
+    return _CTRL.sub("", str(text))
+
+
 def _emit(*parts):
+    parts = tuple((plain(p), st) for p, st in parts)
     if _RICH: UI.print(Text.assemble(*parts))
     else: print("".join(p for p, _ in parts))
 

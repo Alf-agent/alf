@@ -167,6 +167,8 @@ def oauth_login(name, timeout=180):
     vault.set_secret(f"conn.{name}.refresh", response["refresh_token"])
     oauth["refresh_ref"] = f"vault:conn.{name}.refresh"
     connection_data = load(); connection_data[name] = connection; save(connection_data)
+    if not response.get("access_token"):
+        print("   ✗ the service returned no access token; try /connect again"); return
     _tokens[name] = (response["access_token"], time.time() + int(response.get("expires_in", 3600)))
     vault.remember_transient(response["access_token"])
     print(f"   ✓ connected '{name}'. Scopes: {response.get('scope', ' '.join(oauth.get('scopes', [])))}")
@@ -244,7 +246,10 @@ def _validate_call(request):
         raise _CallRejected(f"ERROR: '{request.name}' is read only. The user can allow writes with: /connect policy {request.name} ask")
     path = urllib.parse.unquote(str(request.path))
     allowed_paths = connection.get("paths", ["/"])
-    if not path.startswith("/") or path.startswith("//") or ".." in path.split("/") or "\\" in path or not any(path.startswith(prefix) for prefix in allowed_paths):
+    path_only = re.split(r"[?#]", path, 1)[0]                 # "/v1/users/..?x" must not slip a ".." segment past the check
+    segments = path_only.split("/")
+    if (not path.startswith("/") or path.startswith("//") or ".." in segments or "." in segments[1:-1] or "\\" in path
+            or not any(path_only.startswith(prefix) for prefix in allowed_paths)):
         raise _CallRejected(f"ERROR: path not allowed for '{request.name}'. Allowed: {', '.join(allowed_paths)}")
     started_at = time.time()
     history = _calls.setdefault(request.name, deque())
@@ -457,6 +462,10 @@ def _configure_auth(name, opts, preset, preset_name="rest"):
         return None
     if auth_type in ("bearer", "header", "basic", "query"):
         secret_ref = opts.get("secret")
+        if secret_ref and not vault.is_ref(secret_ref):        # a literal value typed on the command line: keep it in the vault, never in connectors.json
+            vault.set_secret(f"conn.{name}", secret_ref); vault.remember_transient(secret_ref)
+            print(f"   (the secret was stored in the vault as vault:conn.{name}; connectors.json only keeps that reference)")
+            secret_ref = f"vault:conn.{name}"
         if not secret_ref:
             if preset_name == "email" and email_conn._is_proton_account(auth.get("user", "")) and not email_conn._bridge_listening("127.0.0.1", 1025):  # pylint: disable=protected-access
                 print("   ℹ Proton Mail Bridge is not running — leave password empty to use Proton Web / alternate-account fallback.")

@@ -25,7 +25,7 @@ try:
 except ImportError:
     fcntl = None
 from openai import OpenAI
-from . import settings, tts
+from . import core, settings, tts
 from .core import CFG, ROOT, as_list, confirm, safe, tool
 from .deps import MissingDependency, have, need, stt_key
 from .fs import write_file
@@ -70,12 +70,16 @@ def generate_image(prompt, path, width=768, height=768):
     return f"created image {path}"
 
 
+_VOICE_LOCK = threading.RLock()   # a one-off voice/rate is set on the shared CFG: parallel tasks must not interleave set/restore
+
+
 def synth(text, f, voice=""):
     f.parent.mkdir(parents=True, exist_ok=True)
-    prev = CFG.get("voice")
-    if voice: CFG["voice"] = voice
-    try: raw = tts.synth_file(tts.for_ear(clean_for_speech(text) or text, max_chars=0), f)
-    finally: CFG["voice"] = prev
+    with _VOICE_LOCK:
+        prev = CFG.get("voice")
+        if voice: CFG["voice"] = voice
+        try: raw = tts.synth_file(tts.for_ear(clean_for_speech(text) or text, max_chars=0), f)
+        finally: CFG["voice"] = prev
     if raw != f:
         if not shutil.which("ffmpeg"): return raw
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), str(f)], check=True); raw.unlink()
@@ -697,15 +701,8 @@ _CAPTURING = False
 
 
 def _ensure_mic_busy_bin():
-    bin_dir = settings.global_dir() / "bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(_MACOS_MIC_BUSY_SWIFT.encode("utf-8")).hexdigest()[:12]
-    src = bin_dir / "alf_mic_busy.swift"
-    exe = bin_dir / f"alf_mic_busy_{digest}"
-    if exe.is_file(): return exe
-    src.write_text(_MACOS_MIC_BUSY_SWIFT, encoding="utf-8")
-    r = subprocess.run(["swiftc", "-O", str(src), "-o", str(exe)], capture_output=True, text=True, timeout=60, check=False)
-    return exe if r.returncode == 0 and exe.is_file() else None
+    try: return core.build_swift_helper(_MACOS_MIC_BUSY_SWIFT, "alf_mic_busy", settings.global_dir() / "bin")
+    except RuntimeError: return None
 
 
 _SPOKE = {"until": 0.0}
@@ -819,13 +816,18 @@ def _transcribe_best(out, language, hint, languages, accept):
     return best[2], best[3], bool(best[0]) and (accept is not None or bool(best[2]))
 
 
-def listen_with_cues(seconds=0, silence_sec=None, max_seconds=None, language="", auto_stop=False, on_recorded=None, quiet=False, start_timeout_sec=8, stdin_stop=True, stop_event=None,
-                     hint="", languages=None, accept=None):
+def listen_with_cues(*args, **kwargs):
     """Record speech from the microphone and return {'text': str, 'tone': str}.
     auto_stop=True: stops by itself when the speaker pauses (end-of-speech detection; Enter also stops).
     seconds>0: fixed length.  Otherwise (auto_stop=False) records until the user presses Enter.
-    """
-    out = Path(tempfile.gettempdir()) / "agent_listen.wav"
+    The recording lives in a private temporary folder and is deleted right after transcription."""
+    tmpdir = tempfile.mkdtemp(prefix="alf_listen_")          # 0700, unique: no shared /tmp file, no recordings left behind
+    try: return _listen_with_cues(Path(tmpdir) / "listen.wav", *args, **kwargs)
+    finally: shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _listen_with_cues(out, seconds=0, silence_sec=None, max_seconds=None, language="", auto_stop=False, on_recorded=None, quiet=False,
+                      start_timeout_sec=8, stdin_stop=True, stop_event=None, hint="", languages=None, accept=None):
     need("ffmpeg")
     src_args = _mic_src_args()
     secs = float(seconds or 0)
@@ -929,12 +931,13 @@ def speak(text, wait=False, voice="", rate=0, max_chars=None):
     clean = tts.for_ear(clean_for_speech(text), max_chars=max_chars)[:4000]
     if not clean: return
     stop_speaking()
-    saved = {k: CFG.get(k) for k in ("voice", "speech_rate")}
-    if voice: CFG["voice"] = voice
-    if rate: CFG["speech_rate"] = rate
-    try: proc = tts.start(clean)
-    except Exception: proc = None
-    finally: CFG.update(saved)
+    with _VOICE_LOCK:
+        saved = {k: CFG.get(k) for k in ("voice", "speech_rate")}
+        if voice: CFG["voice"] = voice
+        if rate: CFG["speech_rate"] = rate
+        try: proc = tts.start(clean)
+        except Exception: proc = None
+        finally: CFG.update(saved)
     if proc is None: return
     _SPOKEN.append((time.time(), set(_words(clean))))
     del _SPOKEN[:-8]
@@ -982,7 +985,8 @@ def make_video(images, path, seconds_per_image=4, audio=""):
     imgs = [safe(p) for p in as_list(images)]
     if not imgs: return "ERROR: no images"
     out = safe(path); out.parent.mkdir(parents=True, exist_ok=True)
-    lst = out.with_suffix(".txt")
+    tmpdir = tempfile.mkdtemp(prefix="alf_video_")
+    lst = Path(tmpdir) / "list.txt"                 # never next to the video: summary.mp4 must not clobber summary.txt
     lines = []
     for p in imgs: lines += [f"file '{str(p).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'", f"duration {int(seconds_per_image)}"]
     lines.append(lines[-2]); lst.write_text("\n".join(lines))
@@ -990,7 +994,8 @@ def make_video(images, path, seconds_per_image=4, audio=""):
     if audio: cmd += ["-i", str(safe(audio))]
     cmd += ["-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
             "-r", "30", "-c:v", "libx264"] + (["-c:a", "aac", "-shortest"] if audio else []) + [str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True); lst.unlink(missing_ok=True)
+    try: r = subprocess.run(cmd, capture_output=True, text=True)
+    finally: shutil.rmtree(tmpdir, ignore_errors=True)
     return f"created video {path}" if r.returncode == 0 else f"ERROR: ffmpeg: {r.stderr[-800:]}"
 
 
