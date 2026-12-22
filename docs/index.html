@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- Primary SEO -->
+  <title>Alf Agent: Local Multi-Agent AI Assistant for the Terminal</title>
+  <meta name="description" content="Alf is a local multi-agent AI assistant for your terminal. It plans your request and hands it to coder, tester, reviewer, researcher, writer and designer agents. Works with Ollama or any OpenAI-compatible server. Take the interactive feature tour." />
+  <meta name="keywords" content="Alf, alf-agent, AI agent, multi-agent assistant, terminal AI, local LLM, Ollama, OpenAI-compatible, coding agent, voice assistant, MCP tools" />
+  <meta name="author" content="Amirhossein Ashouripourkoupass" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="canonical" href="https://alf-agent.github.io/alf/" />
+
+  <!-- Open Graph (Facebook, LinkedIn, Slack, ...) -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Alf Agent" />
+  <meta property="og:title" content="Alf Agent: Local Multi-Agent AI Assistant for the Terminal" />
+  <meta property="og:description" content="An orchestrator plus specialist agents that use real tools: files, shell, web, documents, voice and camera. Runs on Ollama or any OpenAI-compatible server." />
+  <meta property="og:url" content="https://alf-agent.github.io/alf/" />
+  <meta property="og:image" content="https://alf-agent.github.io/alf/alf-splash.png" />
+  <meta property="og:image:alt" content="Alf Agent splash screen" />
+  <meta property="og:locale" content="en_US" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Alf Agent: Local Multi-Agent AI Assistant for the Terminal" />
+  <meta name="twitter:description" content="An orchestrator plus specialist agents that use real tools. Runs on Ollama or any OpenAI-compatible server." />
+  <meta name="twitter:image" content="https://alf-agent.github.io/alf/alf-splash.png" />
+
+  <link rel="icon" href="alf-splash.png" type="image/png" />
+  <link rel="preload" as="image" href="alf-splash.png" fetchpriority="high" />
+
+  <!-- Structured data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "Alf Agent",
+        "alternateName": "alf-agent",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "description": "A local multi-agent assistant for the terminal: an orchestrator plus coder, tester, reviewer, researcher, writer, designer and downloader agents, for Ollama and other OpenAI-compatible servers.",
+        "url": "https://alf-agent.github.io/alf/",
+        "image": "https://alf-agent.github.io/alf/alf-splash.png",
+        "codeRepository": "https://github.com/Alf-agent/alf",
+        "softwareRequirements": "Python 3.10 or newer",
+        "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/",
+        "author": { "@type": "Person", "name": "Amirhossein Ashouripourkoupass" },
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      },
+      {
+        "@type": "WebSite",
+        "name": "Alf Agent",
+        "url": "https://alf-agent.github.io/alf/",
+        "inLanguage": "en"
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg: #0f172a;
+      --panel: #111c33;
+      --line: #1e293b;
+      --ink: #e2e8f0;
+      --mute: #94a3b8;
+      --accent: #f08c3e;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      min-height: 100%;
+      background-color: var(--bg);
+      color: var(--ink);
+      font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    .skip {
+      position: absolute;
+      left: -999px;
+      top: 8px;
+      padding: 8px 12px;
+      background: var(--accent);
+      color: #111;
+      border-radius: 6px;
+    }
+    .skip:focus { left: 8px; }
+
+    /* ---------- hero (the original splash) ---------- */
+    .hero {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      padding: 24px;
+      text-align: center;
+    }
+
+    .center-image {
+      max-width: 100%;
+      max-height: 70vh;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 12px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+    }
+
+    .hero h1 {
+      font-size: clamp(1.6rem, 3.5vw, 2.4rem);
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+    }
+    .hero .lede {
+      max-width: 62ch;
+      color: var(--mute);
+    }
+
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .btn {
+      display: inline-block;
+      padding: 10px 20px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #111; }
+    .btn:hover { filter: brightness(1.1); }
+
+    /* ---------- tour ---------- */
+    section { padding: 64px 24px; }
+    .wrap { max-width: 1320px; margin: 0 auto; }
+    section h2 { font-size: 1.8rem; margin-bottom: 8px; }
+    section .intro { color: var(--mute); margin-bottom: 24px; max-width: 70ch; }
+
+    .tour-frame {
+      display: block;
+      width: 100%;
+      height: max(760px, 88vh);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #14120e;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+    }
+    .tour-link { margin-top: 12px; font-size: 0.95rem; color: var(--mute); }
+
+    /* ---------- crawlable step list ---------- */
+    .guides { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 32px; }
+    .guides h3 { font-size: 1.25rem; margin-bottom: 12px; }
+    .guides ol { list-style: none; counter-reset: step; display: grid; gap: 12px; }
+    .guides li {
+      counter-increment: step;
+      padding: 16px 18px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .guides h4 { font-size: 1rem; margin-bottom: 4px; }
+    .guides h4::before { content: counter(step) ". "; color: var(--accent); }
+    .guides p { color: var(--mute); font-size: 0.95rem; }
+    .guides .try { margin-top: 8px; }
+    .guides .try span { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; margin-right: 6px; }
+    .guides code {
+      font: 0.9rem ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      color: var(--ink);
+      background: var(--bg);
+      padding: 2px 6px;
+      border-radius: 4px;
+      word-break: break-word;
+    }
+
+    footer {
+      padding: 32px 24px;
+      border-top: 1px solid var(--line);
+      text-align: center;
+      color: var(--mute);
+      font-size: 0.9rem;
+    }
+
+    @media (max-width: 720px) {
+      .tour-frame { height: 1100px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#tour">Skip to the feature tour</a>
+
+  <header class="hero">
+    <img src="alf-splash.png"
+         alt="Alf Agent, a local multi-agent AI assistant for the terminal"
+         class="center-image"
+         fetchpriority="high"
+         decoding="async" />
+    <h1>Alf: a local multi-agent AI assistant for your terminal</h1>
+    <p class="lede">
+      An orchestrator reads your request, plans it, and hands the work to specialist
+      agents (coder, tester, reviewer, researcher, writer, designer, downloader) that use
+      real tools: files, shell, web, documents, voice and camera. It runs on Ollama or any
+      OpenAI-compatible server, so your files and prompts stay on your machine.
+    </p>
+    <nav class="actions" aria-label="Primary">
+      <a class="btn primary" href="#tour">Take the feature tour</a>
+      <a class="btn" href="https://github.com/Alf-agent/alf" rel="noopener">View on GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tour" aria-labelledby="tour-heading">
+      <div class="wrap">
+        <h2 id="tour-heading">Interactive feature tour</h2>
+        <p class="intro">
+          Step through what Alf looks like in the terminal. Switch between the
+          <strong>For users</strong> and <strong>For admins</strong> tracks, press
+          <strong>Play</strong> to run it on its own, and copy any command to try it yourself.
+        </p>
+        <iframe class="tour-frame"
+                src="tutorial/index.html"
+                title="Alf interactive feature tour"
+                loading="lazy"
+                referrerpolicy="no-referrer"></iframe>
+        <p class="tour-link">
+          Prefer a full window? <a href="tutorial/index.html">Open the tour on its own page</a>.
+        </p>
+      </div>
+    </section>
+
+    <section id="guide" aria-labelledby="guide-heading">
+      <div class="wrap">
+        <h2 id="guide-heading">Alf tutorial, step by step</h2>
+        <p class="intro">The same steps as the tour, as text you can read and search.</p>
+
+        <div class="guides">
+          <div>
+            <h3 id="users">For users</h3>
+            <ol>
+        <li>
+          <h4>Start Alf and find the commands</h4>
+          <p>Start Alf in your project folder. The box shows the model and the folder Alf works in. Type /help to see every command; the top of the list is shown here.</p>
+          <p class="try"><span>Try it</span> <code>/help</code></p>
+        </li>
+        <li>
+          <h4>Type a task and read the answer</h4>
+          <p>Type what you want in one sentence, in English or Persian. Alf shows each tool it uses in grey lines, then a Done block with the answer and any files it wrote.</p>
+          <p class="try"><span>Try it</span> <code>create a README.md for this project</code></p>
+        </li>
+        <li>
+          <h4>Open apps and websites by name</h4>
+          <p>Say the browser name to open it, or add a site. Type /browser to list the browsers Alf found on your Mac.</p>
+          <p class="try"><span>Try it</span> <code>open LinkedIn in Safari</code></p>
+        </li>
+        <li>
+          <h4>Map a project&#x27;s code</h4>
+          <p>Type /code to see a map of the project: entry points, core modules, import cycles, and what each file defines. Nothing is sent to a model.</p>
+          <p class="try"><span>Try it</span> <code>/code</code></p>
+        </li>
+        <li>
+          <h4>Work on several things at once</h4>
+          <p>Send a new request while another one is running: it starts in parallel, or waits in the queue if all slots are busy. Add a note to the running task with + and check the queue with /queue and /tasks.</p>
+          <p class="try"><span>Try it</span> <code>+ also add a /health endpoint</code></p>
+        </li>
+        <li>
+          <h4>Talk to Alf with the wake word</h4>
+          <p>Run alf --service or /service start. Alf stays silent until you say its name, Alf or Alfi, followed by your request. Speech without the name is ignored.</p>
+          <p class="try"><span>Try it</span> <code>Alf, open Chrome</code></p>
+        </li>
+        <li>
+          <h4>Have one voice conversation</h4>
+          <p>Type /voice for a conversation without the wake word. Speak your request; Alf stops listening when you pause, or when you press Enter. Say stop or press Ctrl+C to leave.</p>
+          <p class="try"><span>Try it</span> <code>/voice</code></p>
+        </li>
+        <li>
+          <h4>Ask Alf what the camera sees</h4>
+          <p>Type /see with a question. Alf turns the camera on, takes one frame, and answers from it. The screen shows the camera notice before the answer.</p>
+          <p class="try"><span>Try it</span> <code>/see what is on my desk?</code></p>
+        </li>
+        <li>
+          <h4>See what Alf remembers</h4>
+          <p>Type /memory to see what Alf stores about you and your projects. Add a fact with /memory add, and remove one with /memory forget &lt;id&gt;. Secrets are never stored.</p>
+          <p class="try"><span>Try it</span> <code>/memory</code></p>
+        </li>
+        <li>
+          <h4>List your skills</h4>
+          <p>Skills are short instruction folders that Alf adds to a request when the words match. Type /skills to list them; this screen is empty until you create one with /skill new.</p>
+          <p class="try"><span>Try it</span> <code>/skills</code></p>
+        </li>
+        <li>
+          <h4>Choose a natural voice</h4>
+          <p>Type /tts to see which voice is in use. Type /tts voices to list the English and Persian voices, then install one with /tts install en or /tts install fa.</p>
+          <p class="try"><span>Try it</span> <code>/tts voices</code></p>
+        </li>
+        <li>
+          <h4>Learn the keys</h4>
+          <p>Enter sends your prompt. Ctrl+J or + attaches a note to the running task. Shift+Enter or Esc then Enter starts a new line. Type /keys for how to set up Shift+Enter in your terminal.</p>
+          <p class="try"><span>Try it</span> <code>/keys</code></p>
+        </li>
+            </ol>
+          </div>
+          <div>
+            <h3 id="admins">For admins</h3>
+            <ol>
+        <li>
+          <h4>Settings</h4>
+          <p>Show the merged settings and change one value. Global settings live in ~/.alf/settings.json; a project file can override them. Tokens are masked.</p>
+          <p class="try"><span>Try it</span> <code>/settings set max_steps 40</code></p>
+        </li>
+        <li>
+          <h4>Add a model</h4>
+          <p>Register a model with a token reference (vault:NAME or env:NAME) instead of a plain key. Alf checks the key by listing the provider&#x27;s models, lets you pick one, and keeps the orchestrator on your default model. This screen is an example; the provider is not called here.</p>
+          <p class="try"><span>Try it</span> <code>/model add gemini --token vault:gemini-key</code></p>
+        </li>
+        <li>
+          <h4>Rules and wake words</h4>
+          <p>Run /rules init once to create ~/.alf/rules.json, then /rules show to see the merged rules: wake words, voice settings and constraints. Your screen shows the start of the file.</p>
+          <p class="try"><span>Try it</span> <code>/rules show</code></p>
+        </li>
+        <li>
+          <h4>Constraints in the rules file</h4>
+          <p>/rules sample rewrites the sample format. Look at constraints: require_permission_for lists the tools that always ask you first, and blocked_paths and blocked_commands are refused outright.</p>
+          <p class="try"><span>Try it</span> <code>/rules sample</code></p>
+        </li>
+        <li>
+          <h4>Store a secret in the vault</h4>
+          <p>/vault set asks for a value with hidden input and stores it. The list shows names only, never values; configs refer to it as vault:demo-token. The sandbox keeps the vault in a file; on a Mac with keyring it uses the Keychain.</p>
+          <p class="try"><span>Try it</span> <code>/vault set gemini-key</code></p>
+        </li>
+        <li>
+          <h4>Add a connection with a policy</h4>
+          <p>/connect add creates a connection with a host, paths, a policy and the agents allowed to use it. Start with read-only, then /connect policy ... ask to allow writes after you approve each call. The screen was produced with a demo API.</p>
+          <p class="try"><span>Try it</span> <code>/connect add demo-api --preset rest --url https://api.example.com --path /v1/ --policy read</code></p>
+        </li>
+        <li>
+          <h4>Review a plugin before trusting it</h4>
+          <p>A new plugin folder is not loaded until you trust it. /plugins trust prints every file in full so you can read the code, then asks yes or no. Answer n and nothing runs.</p>
+          <p class="try"><span>Try it</span> <code>/plugins trust demo-tools</code></p>
+        </li>
+        <li>
+          <h4>MCP tool servers</h4>
+          <p>/mcp lists external tool servers and whether they run. Secrets for a server go in the vault and are passed as references, and MCP tools ask you before each call unless you set mcp_trust_readonly.</p>
+          <p class="try"><span>Try it</span> <code>/mcp</code></p>
+        </li>
+        <li>
+          <h4>Skills and workspace review</h4>
+          <p>/skills lists saved skills. A skill inside a project folder is marked not reviewed and stays off. /skill on shows its full text and asks you to trust exactly that version; answer n and it stays off.</p>
+          <p class="try"><span>Try it</span> <code>/skill on release-notes</code></p>
+        </li>
+        <li>
+          <h4>Background service status</h4>
+          <p>/service status shows whether the always-on wake-word service runs. Install and start are not shown running here: /service install only writes a launchd agent so it starts at login, and /service uninstall removes it.</p>
+          <p class="try"><span>Try it</span> <code>/service status</code></p>
+        </li>
+        <li>
+          <h4>Tools per agent and health check</h4>
+          <p>/tools lists which tools each agent may use. /doctor checks Ollama, Python packages, audio and the model endpoint. The doctor screen is an example, because it calls your model server.</p>
+          <p class="try"><span>Try it</span> <code>/doctor</code></p>
+        </li>
+        <li>
+          <h4>Permission prompts</h4>
+          <p>Before a risky action such as writing a file, Alf shows the exact action in a box and waits. Answer y to allow it, or press Enter or n to decline; a declined action is not retried.</p>
+          <p class="try"><span>Try it</span> <code>save my notes into notes/todo.md</code></p>
+        </li>
+        <li>
+          <h4>Project settings cannot redirect models</h4>
+          <p>A project&#x27;s .alf/settings.json cannot point models at a remote server or use stored secrets. Alf drops those entries and prints a warning. Put remote models and tokens in ~/.alf/settings.json.</p>
+          <p class="try"><span>Try it</span> <code>/model add cloud --url https://models.example.com/v1 --workspace</code></p>
+        </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>&copy; 2026 Amirhossein Ashouripourkoupass &middot; Alf Agent &middot;
+      <a href="https://github.com/Alf-agent/alf" rel="noopener">Source on GitHub</a></p>
+  </footer>
+</body>
+</html>

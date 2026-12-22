@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://alf-agent.github.io/alf/sitemap.xml
