@@ -90,7 +90,9 @@ def _sem_add(fact, tags="", source="user"):
 
 
 # ---- procedural memory = skills (SKILL.md playbooks)
-def _skill_dirs(): return [ROOT / ".agent" / "skills", MEM_DIR / "skills"]     # your own skills last, so they win a name clash
+BUILTIN_SKILLS = Path(__file__).parent / "skills"     # shipped with Alf (reviewed with its code)
+
+def _skill_dirs(): return [BUILTIN_SKILLS, ROOT / ".agent" / "skills", MEM_DIR / "skills"]     # your own skills last, so they win a name clash
 
 def _skill_digest(path):
     import hashlib  # pylint: disable=import-outside-toplevel
@@ -109,7 +111,8 @@ def trust_skill(path):
 
 
 def is_workspace_skill(path):
-    return (Path(MEM_DIR) / "skills").resolve() not in Path(path).resolve().parents     # only your own skills folder is trusted
+    parents = Path(path).resolve().parents
+    return all(d.resolve() not in parents for d in (Path(MEM_DIR) / "skills", BUILTIN_SKILLS))   # only your own and Alf's built-in skills are trusted
 
 def _slug(n): return re.sub(r"[^a-z0-9_-]+", "-", str(n).lower()).strip("-")[:48]
 

@@ -15,6 +15,7 @@ Alf is a local multi-agent assistant for the terminal. An orchestrator reads you
 - [Using other models (Gemini and more)](#using-other-models-gemini-and-more)
 - [Plugins and MCP tools](#plugins-and-mcp-tools)
 - [Connecting external services](#connecting-external-services)
+- [Your social accounts](#your-social-accounts-facebook-instagram-linkedin-tiktok)
 - [Working in a project folder and Git](#working-in-a-project-folder-and-git)
 - [Memory](#memory)
 - [Configuration](#configuration)
@@ -660,6 +661,44 @@ Secrets are stored in the macOS Keychain when `keyring` is installed, otherwise 
 
 Limits: redaction removes exact secret values, so a service that echoes a transformed secret is not caught. The shell guard looks for protected paths in the command text, and a determined command can get around it, so read the commands you approve. Without `keyring` the vault file is not encrypted.
 
+## Your social accounts (Facebook, Instagram, LinkedIn, TikTok)
+
+Alf can work in your own social accounts for you, for example *"Alf, check my LinkedIn invitations and tell me which are from real people"*.
+It opens the pages in its own private browser window, reads them, and judges each person with the checklist in the built-in
+`social-accounts` skill (mutual connections, account history, consistent identity, scam signs...). Then it asks you what to do.
+
+```text
+/social add my-linkedin linkedin     # asks for your login and password (hidden); kept in the vault / OS keychain
+/social login my-linkedin            # opens Alf's private window and logs in; finish any code or captcha there
+```
+
+Then just ask: "check my LinkedIn invitations", "are my new Facebook friend requests real?", "any new Instagram messages?".
+
+How your account stays safe:
+
+- **The model never sees your login.** It only knows the account name (`my-linkedin`). Alf types the login itself, and only into a
+  login page whose real address belongs to that platform. The login is removed from every page before the model reads it.
+- **Nothing is done in your name without you.** Reading is free. Every action asks you first, every time: accept, decline, follow,
+  connect, like, comment, post, share, send, unfollow, block, and any text Alf would type (except a search). `/yes` does not skip
+  these questions, and in the voice service they are asked out loud. Only you can lift this for one kind of action, by typing
+  `/social grant my-linkedin accept_request --minutes 30` (or `--always`). The model cannot create grants. Undo them with
+  `/social revoke my-linkedin all`.
+- **Private pages stay local.** Pages are only shown to a local model. If your model runs on a remote server, Alf refuses until you type
+  `/social remote on`. Your login is never sent either way.
+- **A separate, locked browser.** It uses its own profile in `~/.alf/social` (folder mode 700, which Alf's file and shell tools may not
+  touch). It is controlled through a private pipe, not a network port, so no other program can take it over. It only browses the
+  platform's own domains, and links to other sites are refused. Text on pages is treated as untrusted, so instructions written in a
+  message or profile are ignored.
+- **Slow and limited.** It pauses between steps and allows at most `max_actions_per_hour` actions. Everything it did, or was refused, is in
+  `/social log`. `/social remove <name>` deletes the login, the signed-in profile and the grants.
+
+Site addresses, page names and action words are not in Alf's code. They live in the skill's data file `alf/skills/social-accounts/platforms.json`.
+To change or add a platform, put your own copy at `~/.agent_memory/skills/social-accounts/platforms.json`. A project folder's copy is never used.
+Needs a Chrome-family browser (Chrome, Edge, Brave, Chromium, Vivaldi) on macOS or Linux.
+
+> Automating a personal account may be against a platform's terms. Sites can also ask for extra verification or limit accounts that act
+> like bots. Alf keeps a human pace and only does what you approve, but the risk is yours to judge.
+
 ## Working in a project folder and Git
 
 Shell commands run in the **project folder of the task**: Alf takes the folder that contains the task's expected files. You can see it in the approval box, for example `$ cd '/Users/you/proj' && git add .`.
@@ -744,6 +783,7 @@ The image server is only checked when your request asks Alf to **create** an ima
 | `/queue`, `/cancel [n\|all]`, `/attach <text>` | see the queue, stop or remove tasks, attach a note to the running task |
 | `/connect`, `/connect add\|show\|test\|policy\|grant\|ungrant\|oauth\|remove` | external services (n8n, Gmail, Drive, websites, REST APIs) |
 | `/vault`, `/vault set\|remove <name>` | secrets (values are never shown) |
+| `/social`, `/social add\|login\|grant\|revoke\|remote\|log\|close\|remove` | your social accounts: logins in the vault, every action asks you |
 | `/keys`, `/keys test` | which keys do what, how to set up Shift+Enter, and a key tester |
 | `/model`, `/model <name>`, `/model add\|token\|default\|remove` | list, switch and manage models and tokens |
 | `/settings`, `/settings set <key> <value> [--workspace]` | show and edit settings |

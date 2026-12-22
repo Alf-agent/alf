@@ -28,7 +28,7 @@ def think_act_reflect(_agent, msgs, line):
     content = msgs.pop()["content"] if msgs and msgs[-1].get("role") == "user" else line
     return tasks.run(content, line)
 
-for _m in ['deps', 'fs', 'web', 'docs', 'tts', 'media', 'lang', 'camera', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'vault', 'plugins', 'connectors', 'rules', 'browser', 'system', 'codebase', 'service', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
+for _m in ['deps', 'fs', 'web', 'docs', 'tts', 'media', 'lang', 'camera', 'scene', 'music', 'agents', 'memory', 'reasoning', 'cognition', 'runner', 'preflight', 'ui', 'workdir', 'models', 'vault', 'plugins', 'connectors', 'rules', 'browser', 'system', 'codebase', 'social', 'service', 'session']: importlib.import_module(__package__ + "." + _m)   # registers the tools without binding module names
 
 def doctor():
     r = subprocess.run("ollama --version", shell=True, capture_output=True, text=True, check=False)

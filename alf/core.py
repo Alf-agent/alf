@@ -194,6 +194,19 @@ def confirm(msg):
     else: print("      " + str(msg))
     return ui_input("  allow? [y/N] ").strip().lower() == "y"
 
+def confirm_strict(msg):
+    """Like confirm(), but never auto-approved: /yes and service settings cannot answer it. Used for actions done in the
+    user's name (posting, accepting, messaging...). The voice service may still ask it out loud."""
+    for hook in list(CONFIRM_HOOKS):
+        answer = hook(msg)
+        if answer is not None: return bool(answer)
+    from . import cognition  # pylint: disable=import-outside-toplevel
+    msg, ui_input = cognition.plain(msg), cognition.ui_input
+    if cognition._RICH:  # pylint: disable=protected-access
+        cognition.UI.print(cognition.Panel(cognition.Text(str(msg)), title="Allow? (asked every time)", border_style="red", expand=False))
+    else: print("      " + str(msg))
+    return ui_input("  allow? type yes to allow [no]: ").strip().lower() in ("yes", "y")
+
 def set_root(path):
     """Change the workspace root everywhere (every module keeps its own copy of ROOT)."""
     global ROOT  # pylint: disable=global-statement

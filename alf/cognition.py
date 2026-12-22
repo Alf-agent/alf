@@ -214,6 +214,7 @@ _SLASH_COMMANDS = {
     "/plugins": "manage Alf plugins",
     "/mcp": "manage external MCP tool servers",
     "/vault": "manage stored secrets",
+    "/social": "your social accounts: add a login, grants (every action asks you), log",
     "/tasks": "list task sessions; /tasks <id> shows one",
     "/browser": "list browsers or open one: /browser chrome [url]",
     "/code": "project map, or /code <question> to explain the code",

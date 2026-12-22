@@ -1,0 +1,75 @@
+{
+  "_about": "Data for the social-accounts skill. Alf's code contains no site names, addresses or action words: they are all here. Override any part in ~/.agent_memory/skills/social-accounts/platforms.json (a project's copy is never used).",
+  "defaults": {
+    "browsers": ["chrome", "edge", "brave", "chromium", "vivaldi"],
+    "headless": false,
+    "pace_seconds": [2, 5],
+    "max_actions_per_hour": 20,
+    "max_page_chars": 6000,
+    "max_elements": 120,
+    "page_timeout_seconds": 30,
+    "login_wait_seconds": 180,
+    "grant_minutes": 60,
+    "challenge_url_words": ["checkpoint", "challenge", "two_step", "two-factor", "2fa", "verify", "captcha"]
+  },
+  "platforms": {
+    "facebook": {
+      "label": "Facebook",
+      "domains": ["facebook.com", "messenger.com", "fb.com"],
+      "login_url": "https://www.facebook.com/login/",
+      "pages": {
+        "home": "https://www.facebook.com/",
+        "friend_requests": "https://www.facebook.com/friends/requests",
+        "notifications": "https://www.facebook.com/notifications",
+        "messages": "https://www.facebook.com/messages/"
+      }
+    },
+    "instagram": {
+      "label": "Instagram",
+      "domains": ["instagram.com"],
+      "login_url": "https://www.instagram.com/accounts/login/",
+      "pages": {
+        "home": "https://www.instagram.com/",
+        "activity": "https://www.instagram.com/accounts/activity/",
+        "messages": "https://www.instagram.com/direct/inbox/"
+      }
+    },
+    "linkedin": {
+      "label": "LinkedIn",
+      "domains": ["linkedin.com"],
+      "login_url": "https://www.linkedin.com/login",
+      "pages": {
+        "home": "https://www.linkedin.com/feed/",
+        "invitations": "https://www.linkedin.com/mynetwork/invitation-manager/",
+        "notifications": "https://www.linkedin.com/notifications/",
+        "messages": "https://www.linkedin.com/messaging/"
+      }
+    },
+    "tiktok": {
+      "label": "TikTok",
+      "domains": ["tiktok.com"],
+      "login_url": "https://www.tiktok.com/login/phone-or-email/email",
+      "pages": {
+        "home": "https://www.tiktok.com/",
+        "messages": "https://www.tiktok.com/messages"
+      }
+    }
+  },
+  "actions": {
+    "accept_request": ["accept", "confirm", "approve", "تایید", "قبول"],
+    "decline_request": ["decline", "ignore", "delete request", "remove request", "reject", "not now", "رد"],
+    "connect_or_follow": ["connect", "follow", "follow back", "add friend", "subscribe", "دنبال کردن"],
+    "like_or_react": ["like", "love", "react", "reaction", "celebrate", "support", "insightful", "funny", "favorite", "لایک"],
+    "comment": ["comment", "reply", "send reply", "post comment"],
+    "post_or_share": ["post", "publish", "share", "repost", "send in a message", "story", "upload"],
+    "message": ["send", "message", "send message", "ارسال"],
+    "unfollow_or_remove": ["unfollow", "unfriend", "remove connection", "remove follower", "withdraw", "cancel request", "delete"],
+    "block_or_report": ["block", "report", "restrict", "mute", "hide"],
+    "account_settings": ["settings", "privacy", "password", "log out", "logout", "deactivate", "delete account"]
+  },
+  "navigation_labels": ["see more", "see all", "show more", "load more", "more", "next", "previous", "back", "close", "view profile", "about", "posts", "photos", "friends", "connections", "followers", "following", "mutual"],
+  "type_actions": {
+    "search": "free",
+    "other": "write_text"
+  }
+}

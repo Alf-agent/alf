@@ -40,5 +40,8 @@ alf = "alf.cli:main"
 [tool.setuptools]
 packages = ["alf"]
 
+[tool.setuptools.package-data]
+alf = ["skills/*/*"]
+
 [tool.setuptools.dynamic]
 version = {attr = "alf.__version__"}
